@@ -1,12 +1,36 @@
 # 执梦园 · Zhimengyuan
 
-[中文安装指南](README.zh-CN.md) · [English setup](#start-locally) · [集成配置 / Integrations](docs/integrations.md) · [License](LICENSE)
+[下载发布版源码 · Download source](https://github.com/kjp-gwi/zhimengyuan/releases/latest) · [中文安装指南](README.zh-CN.md) · [English setup](#start-locally) · [集成配置 / Integrations](docs/integrations.md) · [License](LICENSE)
+
+Linux · Node.js 24+ · 模型服务需自行接入 / Bring your own model service
 
 每次回到 AI 编程会话，我都得翻好几个窗口。上次做到哪了？改了哪些文件？还有什么要我确认？为了少来回切换，我做了**执梦园**，把对话、Git 改动和终端放进同一个浏览器窗口，作为自己的单人本地工作台。
 
 I built **Zhimengyuan** because every time I came back to an AI coding session, I had three questions. Where did we leave off? Which files changed? What still needs my review? This single-user workspace brings the conversation, Git diff and terminal together in one browser window.
 
 ![执梦园桌面首页，左侧为会话列表，中间为工作区快捷操作 / Workspace with conversation history and quick actions](docs/images/workspace.webp)
+
+## 第一次试用 · Try it out
+
+**试试让两个模型接力修一个问题。** 接入两个模型后，先请 Claude Code 找出一个偶发故障的复现步骤，再在同一会话切换到 Codex，让它根据这些步骤补一个回归测试。执梦园会把最初的要求和近期对话整理成长度有限的交接上下文。要强调某条结论，可以直接引用原消息。
+
+**Try fixing a bug with two agents.** With both providers connected, ask Claude Code to find steps to reproduce an intermittent failure. Switch to Codex in the same thread and ask it to write a regression test from those steps. Zhimengyuan passes along a bounded selection of the original requirements and recent messages. Quote a specific reply when the exact wording matters.
+
+**把对话变成项目笔记。** 按标题或正文找回旧讨论，在输入框键入 `[[` 引用同一工作区的会话。按 `Alt+K` 查看标签、引用和反向链接，或导出为 Obsidian 可读的 Markdown。也可以把当前会话导出为 JSON，方便迁移。
+
+**Turn conversations into project notes.** Search titles and messages, then type `[[` to reference a thread in the same workspace. Press `Alt+K` to see tags, links and backlinks or export Obsidian-compatible Markdown. You can also export the current thread as JSON for migration.
+
+## 让助手复用项目经验 · Shared project knowledge
+
+这些是我的个人部署里用到的协作方式。公共版内置会话交接和知识引用，跨助手共享需要另行配置执行端。 [配置示例](docs/integrations.md#shared-project-knowledge)
+
+I use these patterns in my personal setup. Thread handoff and knowledge links are built in. Sharing across agents requires separate configuration on the executor side. [Setup example](docs/integrations.md#shared-project-knowledge)
+
+| 中文 | English |
+|---|---|
+| **共享技能**<br>把复现故障、补测试、核对结果的步骤写成一份技能。接入同一技能库的助手可以复用这套流程。 | **Shared skills**<br>Write one procedure for reproducing a bug, adding a test and checking the result. Agents connected to the same skill library can reuse it. |
+| **共享记忆**<br>把确认过的项目决定和偏好留给后续任务，例如「导出的日期统一用北京时间」。只共享选定的信息，各助手的私人记录可以分开保留。 | **Shared memory**<br>Save a decision such as “Use China Standard Time in exported reports” for future tasks. Share selected facts while keeping each agent’s private notes separate. |
+| **共享规则**<br>让不同助手遵循同一份项目约定，例如「修复前先复现，提交时附上测试结果」。工具权限和发布审批仍由各端控制。 | **Shared rules**<br>Give agents the same project instructions, such as “Reproduce the bug first and include test results with the fix.” Each host still controls tool access and deployment approvals. |
 
 ## 功能一览 · Features
 
