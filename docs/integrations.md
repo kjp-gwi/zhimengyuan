@@ -17,6 +17,28 @@ Hermes endpoints are defined in integrations/hermes-client.mjs. Workflow operati
 
 Review is opt-in. The example worker runs office.py locally. Its independent review step uses a preconfigured SSH host alias review-host and the Claude CLI without tools. Only predefined categories and counts are sent. Review the worker and configure your own account and host before enabling it. Never commit SSH configuration, private data or credentials.
 
+## Shared project knowledge
+
+### 同一会话交接与跨会话共享 · Two ways to carry context forward
+
+同一会话切换模型时，工作台会选取原始需求、近期消息等内容交给接手的模型。长对话会截短。需要参考旧项目结论时，可以用 `[[` 选择同一工作区的会话。发送前请检查引用内容是否适合交给目标模型。
+
+When you switch providers mid-thread, the workspace passes selected requirements and recent messages to the next model. Long histories are shortened. Type `[[` to reference another thread in the same workspace. Check what you are sharing with the destination model before sending.
+
+跨会话复用需要在各个执行端配置。下面用一个报表项目举例。公共源码不包含个人技能库、记忆数据库或私有规则，也不会自动合并各家模型的历史。
+
+For reuse across sessions, configure each participating executor. The example below uses a reporting project. The public source excludes personal skill libraries, memory databases and private rules. It does not merge provider histories automatically.
+
+| 共享内容 / Resource | 报表项目示例 / Reporting example |
+|---|---|
+| 技能 / Skill | 把「检查缺失列 → 按订单号去重 → 核对合计」写进一个可复用流程。让各端通过自己的技能加载方式读取同一份版本。<br>Document how to check for missing columns, deduplicate order IDs and reconcile totals. Point each agent’s skill loader at the same version. |
+| 记忆 / Memory | 在经授权的项目记忆中记录「按北京时间划分自然日」，附上决定来源。只让需要它的助手访问该项目范围。<br>Record the agreed reporting time zone and its source in a project-scoped memory store. Grant access only to the agents that need it. |
+| 规则 / Rules | 在各端的项目指令中引用同一份约定，例如「保留原文件，差额非零时先报告」。规则说明预期行为，实际文件权限单独配置。<br>Reference one shared instruction from each agent’s project configuration. For example, preserve the original file and report discrepancies. Enforce file permissions separately. |
+
+**怎样验证**　用两条模拟订单分别在两个助手的新会话中试跑。核对它们是否采用同一时区、执行相同的去重流程、保留原文件，并确认另一个未授权项目读不到这条记忆。不要把密钥或完整私人对话放进共享资料。
+
+**How to check**　Give two agents the same sample orders in fresh sessions. Compare the time zone, deduplication steps and original files. Check that an unrelated project without access cannot retrieve the saved decision. Keep secrets and private transcripts out of shared resources.
+
 ## Devices and Feishu
 
 ### 电脑、平板和手机 · Desktop, tablet and phone
