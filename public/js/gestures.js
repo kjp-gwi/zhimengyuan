@@ -155,17 +155,38 @@ export function initAutoHideHeader({ now = () => Date.now() } = {}) {
   const chatEl = $("chat-messages");
   const headerEl = $("main-header");
   if (!chatEl || !headerEl) return;
-  const show = () => headerEl.classList.remove("header-auto-hidden");
+  const show = () => {
+    if (headerEl.classList.contains("header-auto-hidden")) headerEl.classList.remove("header-auto-hidden");
+  };
   let lastY = chatEl.scrollTop || 0;
   let intentUntil = 0;
   let touching = false;
   let touchMoved = false;
+  let touchY;
+  let direction = 0;
   const arm = (ms) => { intentUntil = Math.max(intentUntil, now() + ms); };
   const userIntent = () => touching && touchMoved ? true : now() <= intentUntil;
 
-  chatEl.addEventListener("wheel", () => arm(INTENT_MS), { passive: true });
-  chatEl.addEventListener("touchstart", () => { touching = true; touchMoved = false; }, { passive: true });
-  chatEl.addEventListener("touchmove", () => { touchMoved = true; arm(INTENT_MS); }, { passive: true });
+  chatEl.addEventListener("wheel", (e) => {
+    direction = Math.sign(e.deltaY || 0);
+    arm(INTENT_MS);
+  }, { passive: true });
+  chatEl.addEventListener("touchstart", (e) => {
+    touching = true;
+    touchMoved = false;
+    touchY = e.touches[0].clientY;
+    direction = 0;
+    intentUntil = 0;
+  }, { passive: true });
+  chatEl.addEventListener("touchmove", (e) => {
+    if (!touching || e.touches.length !== 1) return;
+    const y = e.touches[0].clientY;
+    if (Math.abs(touchY - y) < 6) return;
+    direction = Math.sign(touchY - y);
+    touchY = y;
+    touchMoved = true;
+    arm(INTENT_MS);
+  }, { passive: true });
   const endTouch = () => {
     // 仅拖动过才延续惯性窗口；单纯点击（如交付卡按钮）不算滚动意图。
     if (touching && touchMoved) arm(MOMENTUM_MS);
@@ -174,7 +195,7 @@ export function initAutoHideHeader({ now = () => Date.now() } = {}) {
   };
   chatEl.addEventListener("touchend", endTouch, { passive: true });
   chatEl.addEventListener("touchcancel", endTouch, { passive: true });
-  chatEl.addEventListener("keydown", (e) => { if (USER_SCROLL_KEYS.has(e.key)) arm(INTENT_MS); });
+  chatEl.addEventListener("keydown", (e) => { if (USER_SCROLL_KEYS.has(e.key)) { direction = 0; arm(INTENT_MS); } });
   // 键盘焦点进入顶部栏时必须可见，不能被隐藏。
   headerEl.addEventListener("focusin", show);
 
@@ -192,10 +213,12 @@ export function initAutoHideHeader({ now = () => Date.now() } = {}) {
       if (Math.abs(delta) > (chatEl.clientHeight || 0)) show();
       return;
     }
+    // 触底回弹、工具栏收起和流式追加都能改变 scrollTop，只有手势能改变方向。
+    if (direction && Math.sign(delta) !== direction) return;
     arm(INTENT_CHAIN_MS);
     if (delta < -14) {
       show();
-    } else if (delta > 18 && y > 80 && !headerEl.contains?.(document.activeElement)) {
+    } else if (delta > 18 && y > 80 && !headerEl.classList.contains("header-auto-hidden") && !headerEl.contains?.(document.activeElement)) {
       headerEl.classList.add("header-auto-hidden");
     }
   }, { passive: true });
