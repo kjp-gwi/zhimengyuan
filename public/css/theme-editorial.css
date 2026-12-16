@@ -577,7 +577,8 @@ body {
 @media (max-width: 860px) {
   /* Title and status share one backdrop, but scrolling only folds the toolbar. */
   .main-header-top {
-    transition: max-height 0.2s ease, opacity 0.2s ease, padding 0.2s ease;
+    /* Resize the scrollport once, without moving its bottom on each animation frame. */
+    transition: opacity 0.2s ease;
     max-height: calc(80px + var(--safe-top));
     overflow: hidden;
   }
