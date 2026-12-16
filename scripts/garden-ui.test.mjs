@@ -726,15 +726,22 @@ test("autoHideHeader: programmatic scroll-to-bottom keeps header; real user swip
     scrollTo(5000); scrollTo(5040); scrollTo(5100);
     assert.equal(hidden(), false);
     // 点击（无拖动）后的程序滚动也不算意图
-    chat.fire("touchstart"); chat.fire("touchend"); t += 10; scrollTo(5200);
+    chat.fire("touchstart", { touches: [{ clientY: 400 }] }); chat.fire("touchend"); t += 10; scrollTo(5200);
     assert.equal(hidden(), false);
     // 用户在消息区拖动下读 → 隐藏
-    chat.fire("touchstart"); chat.fire("touchmove"); scrollTo(5260);
+    chat.fire("touchstart", { touches: [{ clientY: 400 }] }); chat.fire("touchmove", { touches: [{ clientY: 340 }] }); scrollTo(5260);
+    assert.equal(hidden(), true);
+    // 触摸惯性期间，触底回弹、可视区变高和流式追加都不应反复开合。
+    chat.fire("touchend"); scrollTo(5210);
+    assert.equal(hidden(), true);
+    scrollTo(5260);
+    chat.fire("touchstart", { touches: [{ clientY: 400 }] });
+    chat.fire("touchmove", { touches: [{ clientY: 350 }] }); scrollTo(5220);
     assert.equal(hidden(), true);
     // 反向上滑 → 显示
-    chat.fire("touchmove"); scrollTo(5200);
+    chat.fire("touchmove", { touches: [{ clientY: 460 }] }); scrollTo(5200);
     assert.equal(hidden(), false);
-    chat.fire("touchmove"); scrollTo(5260); chat.fire("touchend");
+    chat.fire("touchmove", { touches: [{ clientY: 340 }] }); scrollTo(5260); chat.fire("touchend");
     assert.equal(hidden(), true);
     // 意图窗口过后的程序大跳（切换对话）→ 恢复顶部栏
     t += 5000; scrollTo(200);
