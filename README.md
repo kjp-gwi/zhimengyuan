@@ -12,6 +12,8 @@ I built **Zhimengyuan** because every time I came back to an AI coding session, 
 
 | 中文 | English |
 |---|---|
+| **多端接力**<br>在电脑上发起任务，用手机侧栏查看进度，再到平板打开同一会话继续追问。各端需安全连接到同一实例。会话和「今日工作」提醒时段随实例共享，主题和壁纸留在各自的浏览器。 | **Across devices**<br>Start a task on your computer, check progress in the mobile drawer and follow up on a tablet. Connect each browser securely to the same instance. Conversations and Today reminder schedules are shared. Themes and wallpapers stay in each browser. |
+| **飞书消息联动**<br>通过 Hermes 把飞书任务同步到工作台，按话题整理后续消息。配置机器人后，飞书卡片可显示回复摘要、交付待核验或失败原因。配置会话链接后，点卡片即可回到原对话查看详情。 | **Feishu messages**<br>Sync tasks from Feishu through Hermes and group follow-ups by topic. Bot cards can show a reply excerpt, items awaiting review or a failure summary. Configure a workspace link to jump back to the original conversation. |
 | **三家模型接入**<br>通过 Workbench 在 **Anthropic Claude Code、OpenAI Codex CLI、Google Antigravity** 之间切换。按服务返回的目录选择模型和推理强度，查看运行图标、剩余额度与重置时间。 | **Three integrations**<br>Switch between **Anthropic Claude Code, OpenAI Codex CLI and Google Antigravity** through Workbench. Choose a model and reasoning effort where supported. See which agent is running and check available quota and reset times. |
 | **工作流与目标模式**<br>小问题用普通对话。遇到多步骤任务，点「转为工作流」，把已有上下文交给 Hermes 拆分、分配和跟踪。目标模式可设定完成条件和最大轮次。 | **Workflow and goal modes**<br>Start in chat. For a larger task, hand the conversation to Hermes so it can split and assign the work and report progress. In goal mode, set a finish condition and a round limit. |
 | **并行对比与验收**<br>在 Git 仓库里让 Claude 和 Codex 分别在独立工作树里处理同一任务。切换查看代码差异，在终端跑测试，在交付卡片上确认收件或退回修改。 | **Compare and review**<br>Give Claude and Codex the same task in separate Git worktrees. Switch between diffs, run tests in the terminal, then accept the delivery or request changes. |
@@ -19,11 +21,15 @@ I built **Zhimengyuan** because every time I came back to an AI coding session, 
 | **自我修复**<br>连接中断后，检查没有活跃任务的旧会话锁，符合条件时释放锁并标记中断。WebUI 重启后会重新跟踪未结束的 Hermes 工作流，避免盲目重复提交。 | **Session recovery**<br>After a disconnect, the app can release a stale session lock when no local job is active and mark the run interrupted. After a restart, it resumes monitoring unfinished Hermes workflows without resubmitting them. |
 | **版本回退**<br>点侧栏版本号，查看当前版本、历史版本和在途任务提示。选择目标并确认后提交回退请求。回退针对 WebUI 版本，会话和附件需要单独备份。 | **Version rollback**<br>Click the version in the sidebar to review releases and check for active work. Select a release and confirm the rollback request. This changes the WebUI version. Back up conversations and attachments separately. |
 | **应急救援**<br>主界面白屏但服务仍可访问时，打开独立的 [救援页](docs/integrations.md#recovery)，它不依赖主界面的脚本和样式。服务离线时，可用[命令行工具](scripts/rescue/zhimengyuan-rescue.sh)核对当前版本与可用历史目录。 | **Emergency recovery**<br>If the main UI goes blank but the server still responds, use the [recovery page](docs/integrations.md#recovery). It loads independently of the main scripts and styles. If the server is offline, the [CLI helper](scripts/rescue/zhimengyuan-rescue.sh) can still list releases on disk. |
-| **个性化与移动端**<br>轻点壁纸按钮换一张，长按打开选择器，可筛选静态或动态背景、清除壁纸。试试极光流星雨或黑洞吸积盘。浏览器会记住选择，还可切换明暗主题、中英文界面，在手机侧栏筛选会话。 | **Personalization and mobile**<br>Tap to cycle wallpapers or press and hold to browse live and static choices or clear the background. Try an aurora or a black hole. Your browser remembers your choice. Switch themes and languages or filter chats in the mobile drawer. |
+| **个性化设置**<br>轻点壁纸按钮换一张，长按打开选择器，可筛选静态或动态背景、清除壁纸。试试极光流星雨或黑洞吸积盘。浏览器会记住选择，还可切换明暗主题、中英文界面，在手机侧栏筛选会话。 | **Personalization**<br>Tap to cycle wallpapers or press and hold to browse live and static choices or clear the background. Try an aurora or a black hole. Your browser remembers your choice. Switch themes and languages or filter chats in the mobile drawer. |
 
 模型执行需要兼容的 Workbench 和你自己的账号。Hermes 编排、额度数据、在线壁纸及回退执行器按需配置。 [接入与恢复指南](docs/integrations.md)
 
 Model execution requires a compatible Workbench and your own accounts. Configure Hermes, quota reporting, online wallpapers and a rollback worker as needed. [Integration and recovery guide](docs/integrations.md)
+
+**从飞书回到工作台**　例如，你在电脑上发起代码审查，在手机飞书里收到「交付待核验」卡片后，点「打开工作台查看详情」，就能在原会话核对差异，再决定接受还是退回。默认安装仅限本机，详见[多端与飞书配置](docs/integrations.md#devices-and-feishu)。
+
+**From Feishu to the workspace**　Start a code review on your computer. When a Feishu card on your phone says the result needs verification, follow its link to inspect the diff in the original thread and decide whether to accept it or request changes. The default setup is local only. See [device access and Feishu setup](docs/integrations.md#devices-and-feishu).
 
 ![深色界面中的交付验收与退回修改操作 / Reviewing a result and requesting changes](docs/images/review.webp)
 
