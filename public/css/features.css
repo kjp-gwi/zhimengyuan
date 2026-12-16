@@ -1112,6 +1112,10 @@ button:not(.section-toggle-btn):not(.composer-collapsed-bar):active:not(:disable
 ::selection { background: rgba(99, 102, 241, 0.38); }
 button, a { touch-action: manipulation; }
 @media (prefers-reduced-motion: reduce) {
+  .vendor-live-logo svg, .quota-logo-btn .vendor-ios-icon,
+  .quota-logo-btn .vendor-ios-icon::after, .quota-logo-btn .vendor-ios-icon svg {
+    animation: none !important;
+  }
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
 }
 
