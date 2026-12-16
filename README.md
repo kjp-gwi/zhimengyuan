@@ -8,17 +8,22 @@ I built **Zhimengyuan** because every time I came back to an AI coding session, 
 
 ![执梦园桌面首页，左侧为会话列表，中间为工作区快捷操作 / Workspace with conversation history and quick actions](docs/images/workspace.webp)
 
-## 在这里能做什么？ · What can I do here?
+## 功能一览 · Features
 
-- **接着上次的工作做。** 按运行中、待处理或已结束筛选会话，在「今日工作」里回顾进度。<br>
-  **Pick up where you left off.** Filter conversations by status and look back over the day’s work.
-- **并行尝试不同方案。** 接入模型服务后，可以在不同会话里尝试不同模型，用 Git 工作树隔开各自的改动。<br>
-  **Try alternatives side by side.** Connect a model service, use different models across conversations and keep changes separate with Git worktrees.
-- **自己验收改动。** 查看代码差异（Git diff），去终端跑测试，再决定接受结果还是退回修改。<br>
-  **Check the result yourself.** Inspect the diff, run tests in the terminal and decide whether to accept the work or ask for changes.
+| 中文 | English |
+|---|---|
+| **三家模型接入**<br>通过 Workbench 在 **Anthropic Claude Code、OpenAI Codex CLI、Google Antigravity** 之间切换。按服务返回的目录选择模型和推理强度，查看运行图标、剩余额度与重置时间。 | **Three integrations**<br>Switch between **Anthropic Claude Code, OpenAI Codex CLI and Google Antigravity** through Workbench. Choose a model and reasoning effort where supported. See which agent is running and check available quota and reset times. |
+| **工作流与目标模式**<br>小问题用普通对话。遇到多步骤任务，点「转为工作流」，把已有上下文交给 Hermes 拆分、分配和跟踪。目标模式可设定完成条件和最大轮次。 | **Workflow and goal modes**<br>Start in chat. For a larger task, hand the conversation to Hermes so it can split and assign the work and report progress. In goal mode, set a finish condition and a round limit. |
+| **并行对比与验收**<br>在 Git 仓库里让 Claude 和 Codex 分别在独立工作树里处理同一任务。切换查看代码差异，在终端跑测试，在交付卡片上确认收件或退回修改。 | **Compare and review**<br>Give Claude and Codex the same task in separate Git worktrees. Switch between diffs, run tests in the terminal, then accept the delivery or request changes. |
+| **自我进化**<br>打开「今日工作 → 改进」，找出反复做的步骤。例如每周都在整理相同格式的报告，就可以起草一份模板或脚本提案。你决定是否采用，记录决定不会自动改写代码。 | **Learning from repeated work**<br>Open the improvements view in Today to spot recurring tasks. If you reformat the same report each week, draft a proposal for a template or script. You choose what to adopt. Recording a decision leaves your code untouched. |
+| **自我修复**<br>连接中断后，检查没有活跃任务的旧会话锁，符合条件时释放锁并标记中断。WebUI 重启后会重新跟踪未结束的 Hermes 工作流，避免盲目重复提交。 | **Session recovery**<br>After a disconnect, the app can release a stale session lock when no local job is active and mark the run interrupted. After a restart, it resumes monitoring unfinished Hermes workflows without resubmitting them. |
+| **版本回退**<br>点侧栏版本号，查看当前版本、历史版本和在途任务提示。选择目标并确认后提交回退请求。回退针对 WebUI 版本，会话和附件需要单独备份。 | **Version rollback**<br>Click the version in the sidebar to review releases and check for active work. Select a release and confirm the rollback request. This changes the WebUI version. Back up conversations and attachments separately. |
+| **应急救援**<br>主界面白屏但服务仍可访问时，打开独立的 [救援页](docs/integrations.md#recovery)，它不依赖主界面的脚本和样式。服务离线时，可用[命令行工具](scripts/rescue/zhimengyuan-rescue.sh)核对当前版本与可用历史目录。 | **Emergency recovery**<br>If the main UI goes blank but the server still responds, use the [recovery page](docs/integrations.md#recovery). It loads independently of the main scripts and styles. If the server is offline, the [CLI helper](scripts/rescue/zhimengyuan-rescue.sh) can still list releases on disk. |
+| **个性化与移动端**<br>轻点壁纸按钮换一张，长按打开选择器，可筛选静态或动态背景、清除壁纸。试试极光流星雨或黑洞吸积盘。浏览器会记住选择，还可切换明暗主题、中英文界面，在手机侧栏筛选会话。 | **Personalization and mobile**<br>Tap to cycle wallpapers or press and hold to browse live and static choices or clear the background. Try an aurora or a black hole. Your browser remembers your choice. Switch themes and languages or filter chats in the mobile drawer. |
 
-> 本项目提供本地界面。模型账号、兼容的 Workbench 执行服务和可选的 Hermes 工作流需自行配置，详见[集成指南](docs/integrations.md)。<br>
-> The app runs locally. Bring your own model access and a compatible Workbench service. Hermes orchestration is optional. See the [integration guide](docs/integrations.md).
+模型执行需要兼容的 Workbench 和你自己的账号。Hermes 编排、额度数据、在线壁纸及回退执行器按需配置。 [接入与恢复指南](docs/integrations.md)
+
+Model execution requires a compatible Workbench and your own accounts. Configure Hermes, quota reporting, online wallpapers and a rollback worker as needed. [Integration and recovery guide](docs/integrations.md)
 
 ![深色界面中的交付验收与退回修改操作 / Reviewing a result and requesting changes](docs/images/review.webp)
 
