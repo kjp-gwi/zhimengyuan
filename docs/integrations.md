@@ -17,6 +17,34 @@ Hermes endpoints are defined in integrations/hermes-client.mjs. Workflow operati
 
 Review is opt-in. The example worker runs office.py locally. Its independent review step uses a preconfigured SSH host alias review-host and the Claude CLI without tools. Only predefined categories and counts are sent. Review the worker and configure your own account and host before enabling it. Never commit SSH configuration, private data or credentials.
 
+## Devices and Feishu
+
+### 电脑、平板和手机 · Desktop, tablet and phone
+
+执梦园使用浏览器界面。电脑适合并排检查代码和终端输出，手机可从侧栏筛选运行中或待处理的任务，平板可以打开原会话继续提问。请让各端连接同一个工作台实例。分别安装的实例各自保存数据，不会自动合并。
+
+The browser UI adapts to the screen. Review diffs and terminal output on a desktop, filter running tasks on a phone, or continue the same thread on a tablet. Use one shared instance. Separate installations keep separate data stores.
+
+默认地址 `127.0.0.1` 只指向当前设备。远程使用需要自行配置受保护的访问方式，例如从自己的设备通过 SSH 本地端口转发连接工作台。保留登录验证，切勿把带终端功能的服务端口直接暴露到公网。
+
+The default address `127.0.0.1` points to the device you are using. For access from another device, use a protected connection such as local SSH port forwarding. Keep authentication enabled and never expose the terminal-enabled service directly to the internet.
+
+### 飞书任务与结果卡片 · Feishu tasks and result cards
+
+| 方向 / Direction | 配置与行为 / Setup and behavior |
+|---|---|
+| 飞书 → 执梦园 | 在兼容的 Hermes 服务上配置飞书接入，再设置 `HERMES_API_URL` 和 `HERMES_API_TOKEN`。工作台可读取来自飞书的工作流，按话题标识关联后续任务。<br>Connect Feishu to a compatible Hermes service and configure the two Hermes variables. The workspace reads Feishu workflows and uses topic identifiers to associate follow-ups. |
+| 执梦园 → 飞书 | 将目标群机器人的 Webhook 地址填入本地 `.env` 的 `FEISHU_NOTIFY_WEBHOOK`。卡片区分单轮回复结束、交付待核验、已核验、失败和中断。<br>Set the destination bot webhook in your local `.env`. Cards distinguish a finished reply from a pending or verified delivery, a failure or an interruption. |
+| 卡片 → 原会话 | 可选的 `PUBLIC_BASE_URL` 应指向接收者可安全访问的工作台根地址，包含应用路径。留空时卡片省略跳转按钮。<br>Set the optional base URL to the protected workspace address reachable by the recipient, including the app path. Leave it blank to omit the button. |
+
+修改环境配置后重启工作台。两个方向可以分别启用。仅配置 Webhook 可发送通知，不能接收飞书消息。飞书同步面向相关任务，不会导入整个聊天记录。
+
+Restart the workspace after changing its environment. Either direction can be enabled independently. A webhook alone sends notifications. Receiving tasks requires the Feishu integration on Hermes. Task sync does not import the entire chat history.
+
+**隐私提示**　卡片可能包含会话编号、最近回复的前 2,000 个字符、交付摘要和待核验项。请使用可信的群，先用无敏感信息的任务测试。Webhook 地址和令牌应保留在本地。
+
+**Privacy**　Cards can include the thread ID, up to 2,000 characters of the latest reply, a delivery summary and outstanding checks. Use a trusted chat and test with a non-sensitive task. Keep webhook URLs and tokens private.
+
 ## Recovery
 
 ### 版本回退与救援
