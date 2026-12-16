@@ -6,7 +6,7 @@
 
 ![执梦园桌面首页，左侧为会话列表，中间为工作区快捷操作 / Workspace with conversation history and quick actions](docs/images/workspace.webp)
 
-这是供单人使用的本地工作台。可以管理对话、复盘工作、查看 Git 差异和使用终端。未连接模型目录时可以导入、导出和查看对话，新建模型会话需要可用的模型目录。模型执行器、Hermes 编排服务和模型账号需要另行配置。
+[项目首页与英文说明](README.md) · [第一次使用](#第一次使用) · [鸣谢](README.md#鸣谢--acknowledgements)
 
 ## 第一次使用
 
@@ -35,3 +35,6 @@ npm start
 
 
 我还是个编程小白，执梦园是我边学边做、每天自己用的工具。如果你也试了，欢迎[提个 Issue](https://github.com/kjp-gwi/zhimengyuan/issues) 告诉我哪一步卡住了，或者哪个地方用起来别扭。一句「我以为点这里会……」对我也很有帮助。
+
+
+我还是个编程小白。执梦园是我自己边学边做，花了一个月慢慢打磨出来的工具。个人能力和条件有限，可能还有不少瑕疵，还请大家多多担待。如果你也试了，欢迎[提个 Issue](https://github.com/kjp-gwi/zhimengyuan/issues) 告诉我哪一步卡住了，或者哪个地方用起来别扭。一句「我以为点这里会……」对我也很有帮助。

@@ -43,9 +43,9 @@ Special thanks to Maksymilian Dendura for the [Abyssal Garden](https://github.co
 
 ## 欢迎提意见 · Feedback welcome
 
-我还是个编程小白，执梦园是我边学边做、每天自己用的工具。如果你也试了，欢迎[提个 Issue](https://github.com/kjp-gwi/zhimengyuan/issues) 告诉我哪一步卡住了，或者哪个地方用起来别扭。一句「我以为点这里会……」对我也很有帮助。
+我还是个编程小白。执梦园是我自己边学边做，花了一个月慢慢打磨出来的工具。个人能力和条件有限，可能还有不少瑕疵，还请大家多多担待。如果你也试了，欢迎[提个 Issue](https://github.com/kjp-gwi/zhimengyuan/issues) 告诉我哪一步卡住了，或者哪个地方用起来别扭。一句「我以为点这里会……」对我也很有帮助。
 
-I’m still learning to code. I use this tool every day, and I’d love to hear how it works for you. If you get stuck or something feels awkward, [open an issue](https://github.com/kjp-gwi/zhimengyuan/issues). Even a sentence like “I expected this button to…” gives me a useful place to start.
+I’m new to coding. I spent a month building Zhimengyuan on my own, learning as I went. With my limited experience and resources, some parts may still be rough around the edges. Thanks for bearing with me. I’d love to hear how it works for you. If you get stuck or something feels awkward, [open an issue](https://github.com/kjp-gwi/zhimengyuan/issues). Even a sentence like “I expected this button to…” gives me a useful place to start.
 
 请勿在公开反馈中放入密钥或私人对话。安全问题请参阅 [SECURITY.md](SECURITY.md)。<br>
 Please leave credentials and private conversations out of public issues. For security concerns, see [SECURITY.md](SECURITY.md).
