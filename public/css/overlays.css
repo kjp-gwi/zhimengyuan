@@ -1,0 +1,922 @@
+/* ── v2.8.42: Unified Claude/ChatGPT-grade Model & Thinking Effort Sheet ── */
+.compact-select:disabled {
+  opacity: 0.62;
+  cursor: not-allowed;
+}
+
+.composer-chip-effort {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
+}
+
+@media (max-width: 860px) {
+  /* Mobile uses the body-level #mobile-model-sheet instead of inline selects */
+  .composer-controls-panel {
+    display: none !important;
+  }
+
+  .model-sheet-backdrop {
+    display: block !important;
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    background: rgba(12, 12, 11, 0.48);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+    opacity: 0;
+    pointer-events: none;
+    visibility: hidden;
+    transition: opacity 0.22s ease, visibility 0.22s ease;
+  }
+  :root[data-theme="light"] .model-sheet-backdrop {
+    background: rgba(31, 30, 28, 0.28);
+  }
+  .model-sheet-backdrop[data-open="true"] {
+    opacity: 1;
+    pointer-events: auto;
+    visibility: visible;
+  }
+
+  .mobile-model-sheet {
+    display: flex !important;
+    flex-direction: column;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 65;
+    max-height: min(82dvh, 620px);
+    height: auto;
+    overflow: hidden;
+    background: var(--bg-elev);
+    color: var(--text);
+    border-top: 1px solid var(--border-strong);
+    border-radius: 20px 20px 0 0;
+    padding: 0 16px calc(14px + var(--safe-bottom));
+    box-shadow: var(--glass-highlight), 0 -16px 44px rgba(0, 0, 0, 0.48);
+    transform: translateY(105%);
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease, visibility 0.28s ease;
+  }
+  :root[data-theme="light"] .mobile-model-sheet {
+    box-shadow: var(--glass-highlight), 0 -12px 34px rgba(31, 30, 28, 0.14);
+  }
+  body.has-wallpaper .mobile-model-sheet {
+    background: color-mix(in srgb, var(--bg-elev) 82%, transparent) !important;
+    backdrop-filter: blur(22px) saturate(160%);
+    -webkit-backdrop-filter: blur(22px) saturate(160%);
+  }
+  .mobile-model-sheet[data-open="true"] {
+    transform: translateY(0);
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+  }
+
+  .model-sheet-handle-wrap {
+    display: flex !important;
+    justify-content: center;
+    padding: 10px 0 6px;
+    flex-shrink: 0;
+    cursor: grab;
+    touch-action: none;
+  }
+  .model-sheet-handle {
+    width: 36px;
+    height: 4px;
+    border-radius: 999px;
+    background: var(--border-strong);
+  }
+
+  .composer-controls-sheet-head {
+    display: flex !important;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 2px 0 12px;
+    flex-shrink: 0;
+  }
+  .model-sheet-head-info {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    gap: 2px;
+  }
+  .composer-controls-sheet-title {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--text);
+    line-height: 1.25;
+  }
+  .model-sheet-subtitle {
+    font-size: 11.5px;
+    color: var(--text-dim);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .composer-controls-close-btn {
+    flex-shrink: 0;
+    border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 13px;
+    font-weight: 600;
+    padding: 6px 15px;
+    border-radius: 999px;
+    cursor: pointer;
+    min-height: 32px;
+    transition: background 0.15s ease, transform 0.12s ease;
+  }
+  .composer-controls-close-btn:active {
+    transform: scale(0.96);
+  }
+
+  .mobile-model-picker {
+    display: flex !important;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+    gap: 10px;
+  }
+
+  /* Agent Segmented Control (Claude / Antigravity / Codex) */
+  .sheet-provider-tabs {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px;
+    padding: 3px;
+    border-radius: 12px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  body.has-wallpaper .sheet-provider-tabs {
+    background: color-mix(in srgb, var(--bg) 52%, transparent);
+  }
+  .sheet-provider-tab {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-width: 0;
+    min-height: 36px;
+    padding: 6px 8px;
+    border: 1px solid transparent;
+    border-radius: 9px;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+  }
+  .sheet-provider-tab.active {
+    background: var(--bg-card);
+    color: var(--text);
+    font-weight: 600;
+    border-color: var(--border-strong);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.16);
+  }
+  :root[data-theme="light"] .sheet-provider-tab.active {
+    box-shadow: 0 1px 3px rgba(31, 30, 28, 0.08);
+  }
+  .sheet-provider-name {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .sheet-section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 0 2px;
+    flex-shrink: 0;
+  }
+  .sheet-section-label {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--text-muted);
+    letter-spacing: 0.02em;
+  }
+  .sheet-section-meta {
+    font-size: 11px;
+    color: var(--text-dim);
+  }
+
+  /* Scrollable Model List */
+  .sheet-model-list {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    flex: 1 1 auto;
+    min-height: 110px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    padding: 2px 2px 6px;
+  }
+  .sheet-model-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    width: 100%;
+    text-align: left;
+    padding: 10px 12px;
+    border-radius: 11px;
+    border: 1px solid var(--border);
+    background: var(--bg-card);
+    color: var(--text);
+    cursor: pointer;
+    transition: background 0.14s ease, border-color 0.14s ease;
+  }
+  body.has-wallpaper .sheet-model-item {
+    background: color-mix(in srgb, var(--bg-card) 62%, transparent);
+  }
+  .sheet-model-item:active {
+    background: var(--bg-hover);
+  }
+  .sheet-model-item.active {
+    background: var(--accent-soft);
+    border-color: color-mix(in srgb, var(--accent) 44%, transparent);
+  }
+  .sheet-model-text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    gap: 2px;
+  }
+  .sheet-model-name-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .sheet-model-name {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .sheet-model-badge {
+    flex-shrink: 0;
+    font-size: 10px;
+    font-weight: 600;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: var(--bg-hover);
+    color: var(--text-muted);
+    border: 1px solid var(--border);
+  }
+  .sheet-model-item.active .sheet-model-badge {
+    background: color-mix(in srgb, var(--accent) 18%, transparent);
+    color: var(--accent);
+    border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+  }
+  .sheet-model-id {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-dim);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .sheet-model-check {
+    flex-shrink: 0;
+    width: 20px;
+    height: 20px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--accent);
+  }
+
+  /* Pinned Thinking Effort Footer — Always Visible Without Scrolling */
+  .sheet-effort-section {
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border);
+  }
+  .sheet-effort-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .sheet-effort-pill {
+    flex: 1 1 auto;
+    min-width: 56px;
+    min-height: 36px;
+    padding: 6px 10px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--bg-card);
+    color: var(--text-muted);
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, transform 0.12s ease;
+  }
+  body.has-wallpaper .sheet-effort-pill {
+    background: color-mix(in srgb, var(--bg-card) 62%, transparent);
+  }
+  .sheet-effort-pill:active {
+    transform: scale(0.97);
+  }
+  .sheet-effort-pill.active {
+    background: var(--accent);
+    border-color: transparent;
+    color: #fffdf9;
+    font-weight: 600;
+    box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 35%, transparent);
+  }
+  .sheet-effort-empty {
+    width: 100%;
+    padding: 9px 12px;
+    border-radius: 10px;
+    background: var(--bg);
+    border: 1px dashed var(--border);
+    color: var(--text-dim);
+    font-size: 12.5px;
+    text-align: center;
+  }
+}
+
+/* ── v2.8.44: Unified Overlays, Command Palette, Image Lightbox & Zhimengyuan Studio Theme ── */
+.modal-backdrop {
+  background: rgba(12, 12, 11, 0.48);
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
+}
+:root[data-theme="light"] .modal-backdrop,
+:root[data-theme="light"] .drawer-backdrop {
+  background: rgba(31, 30, 28, 0.28);
+}
+body.has-wallpaper .palette-modal,
+body.has-wallpaper .ws-modal {
+  background: color-mix(in srgb, var(--bg-elev) 80%, transparent) !important;
+  backdrop-filter: blur(22px) saturate(160%);
+  -webkit-backdrop-filter: blur(22px) saturate(160%);
+  box-shadow: var(--glass-highlight), 0 20px 50px rgba(0, 0, 0, 0.42);
+}
+
+/* Image Lightbox — unified with warm dark/light/wallpaper aesthetic */
+.zmy-image-lightbox {
+  background: rgba(12, 12, 11, 0.78);
+  backdrop-filter: blur(12px) saturate(130%);
+  -webkit-backdrop-filter: blur(12px) saturate(130%);
+  transition: opacity 0.18s ease;
+}
+:root[data-theme="light"] .zmy-image-lightbox {
+  background: rgba(31, 30, 28, 0.62);
+}
+.zmy-lightbox-close {
+  width: auto;
+  height: auto;
+  min-height: 34px;
+  padding: 6px 16px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: color-mix(in srgb, var(--bg-elev) 84%, transparent);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  backdrop-filter: blur(14px) saturate(150%);
+  -webkit-backdrop-filter: blur(14px) saturate(150%);
+  box-shadow: var(--glass-highlight), 0 4px 16px rgba(0, 0, 0, 0.28);
+}
+
+/* Zhimengyuan Studio Drawer (Git Diff / Terminal / Worktree / Office) — unified theme tokens */
+.zmy-backdrop {
+  background: rgba(12, 12, 11, 0.46) !important;
+  backdrop-filter: blur(4px) !important;
+  -webkit-backdrop-filter: blur(4px) !important;
+}
+:root[data-theme="light"] .zmy-backdrop {
+  background: rgba(31, 30, 28, 0.28) !important;
+}
+.zmy-drawer {
+  background: var(--bg-elev) !important;
+  color: var(--text) !important;
+  border-left-color: var(--border-strong) !important;
+  box-shadow: var(--glass-highlight), -12px 0 36px rgba(0, 0, 0, 0.38) !important;
+}
+body.has-wallpaper .zmy-drawer {
+  background: color-mix(in srgb, var(--bg-elev) 82%, transparent) !important;
+  backdrop-filter: blur(22px) saturate(160%);
+  -webkit-backdrop-filter: blur(22px) saturate(160%);
+}
+.zmy-header {
+  background: color-mix(in srgb, var(--bg-card) 86%, transparent) !important;
+  border-bottom-color: var(--border) !important;
+}
+.zmy-tab {
+  color: var(--text-muted) !important;
+}
+.zmy-tab.active {
+  background: var(--accent-soft) !important;
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent) !important;
+  color: var(--accent) !important;
+}
+.zmy-seg,
+.zmy-input,
+.zmy-icon-btn,
+.zmy-file-chip,
+.zmy-card,
+.zmy-tiptap-wrap {
+  background: var(--bg-card) !important;
+  color: var(--text) !important;
+  border-color: var(--border) !important;
+}
+.zmy-seg-btn {
+  color: var(--text-muted) !important;
+}
+.zmy-seg-btn.active,
+.zmy-primary-btn {
+  background: var(--accent) !important;
+  color: #fffdf9 !important;
+}
+.zmy-file-chip.active,
+.zmy-card.active {
+  border-color: var(--accent) !important;
+  color: var(--accent) !important;
+}
+.zmy-diff-view,
+.zmy-terminal-screen {
+  background: var(--bg) !important;
+  color: var(--text) !important;
+  border-color: var(--border) !important;
+}
+.zmy-card-sub,
+.zmy-hint,
+.zmy-empty {
+  color: var(--text-dim) !important;
+}
+
+/* Mobile: Command Palette & Zhimengyuan Studio become unified Bottom Sheets with drag handle */
+@media (max-width: 860px) {
+  .modal-backdrop {
+    align-items: flex-end;
+    padding: 0;
+  }
+  .palette-modal,
+  .ws-modal {
+    width: 100%;
+    max-height: min(82dvh, 620px);
+    border-radius: 20px 20px 0 0;
+    border-left: none;
+    border-right: none;
+    border-bottom: none;
+    padding-bottom: calc(10px + var(--safe-bottom));
+    transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .palette-close-btn {
+    border-radius: 999px;
+    padding: 5px 14px;
+    background: var(--accent-soft);
+    border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+    color: var(--accent);
+    font-family: var(--font-sans);
+    font-weight: 600;
+    font-size: 13px;
+  }
+  .zmy-drawer {
+    top: auto !important;
+    left: 0 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    width: 100% !important;
+    height: min(86dvh, 720px) !important;
+    border-left: none !important;
+    border-top: 1px solid var(--border-strong) !important;
+    border-radius: 20px 20px 0 0 !important;
+    padding-bottom: var(--safe-bottom);
+    animation: none !important;
+    transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .zmy-header::before {
+    content: "";
+    position: absolute;
+    top: 6px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 36px;
+    height: 4px;
+    border-radius: 999px;
+    background: var(--border-strong);
+  }
+  .zmy-header {
+    position: relative;
+    padding-top: 18px !important;
+  }
+}
+
+/* ── v2.8.53: Clickable Version Bar & Release Rollback Modal ── */
+button.build-version-bar {
+  appearance: none;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 2px 6px;
+  margin-left: -6px;
+  min-height: 32px;
+  font: var(--fs-micro) / var(--lh-tight) var(--font-sans);
+  white-space: normal;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+button.build-version-bar:hover {
+  background: var(--bg-hover);
+  border-color: var(--border);
+  color: var(--text);
+}
+.release-modal {
+  display: flex;
+  flex-direction: column;
+  max-height: min(76dvh, 560px);
+}
+.release-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.release-modal-notice {
+  margin: 10px 14px 0;
+  padding: 8px 11px;
+  border-radius: 9px;
+  font-size: 12px;
+  line-height: 1.45;
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
+  color: var(--text);
+  flex-shrink: 0;
+}
+.release-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 14px 14px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  flex: 1 1 auto;
+  min-height: 120px;
+}
+.release-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+}
+body.has-wallpaper .release-item {
+  background: color-mix(in srgb, var(--bg-card) 68%, transparent);
+}
+.release-item.is-current {
+  border-color: color-mix(in srgb, var(--accent) 44%, transparent);
+  background: var(--accent-soft);
+}
+.release-item-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+.release-item-ver {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+.release-item-meta {
+  font-size: 11.5px;
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.release-current-pill {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
+  flex-shrink: 0;
+}
+.release-rollback-btn {
+  flex-shrink: 0;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elev);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 11px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+.release-rollback-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.release-rollback-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.release-empty {
+  text-align: center;
+  padding: 24px 12px;
+  font-size: 12.5px;
+  color: var(--text-dim);
+}
+@media (max-width: 860px) {
+  .release-modal {
+    max-height: min(82dvh, 620px);
+  }
+  .release-modal-head {
+    padding: 4px 16px 12px;
+  }
+}
+
+/* ── 执梦园 calligraphy wordmark (Zhi Mang Xing 行书, subset to 3 glyphs, OFL) ── */
+@font-face {
+  font-family: "ZMY Brush";
+  src: url("/zhimengyuan/fonts/zmy-brush.woff2?v=1") format("woff2");
+  font-display: swap;
+  unicode-range: U+6267, U+68A6, U+56ED;
+}
+.brand-title,
+.empty-hero-title {
+  font-family: "ZMY Brush", "STXingkai", "KaiTi", serif;
+  font-weight: 400;
+  letter-spacing: 0.06em;
+  background: linear-gradient(120deg, #34d3a6 0%, #14917c 55%, #0b6e63 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  line-height: 1.1;
+}
+.brand-title { font-size: 26px; }
+.empty-hero-title { font-size: 46px; }
+:root[data-theme="light"] .brand-title,
+:root[data-theme="light"] .empty-hero-title {
+  background-image: linear-gradient(120deg, #10a37f 0%, #0b6e63 100%);
+}
+@media (max-width: 860px) {
+  .empty-hero-title { font-size: 40px; }
+}
+
+/* ── Unified Confirm Dialog (Desktop centered modal, Mobile bottom sheet) ── */
+.confirm-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(10, 12, 16, 0.52);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+:root[data-theme="light"] .confirm-backdrop {
+  background: rgba(24, 24, 22, 0.32);
+}
+.confirm-backdrop.is-open {
+  opacity: 1;
+}
+
+.confirm-sheet {
+  width: 100%;
+  max-width: 390px;
+  background: var(--bg-elev);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: 16px;
+  padding: 20px 20px 18px;
+  box-shadow: var(--glass-highlight, inset 0 1px 0 rgba(255, 255, 255, 0.06)), 0 20px 48px rgba(0, 0, 0, 0.42);
+  transform: translateY(10px) scale(0.97);
+  opacity: 0;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+}
+:root[data-theme="light"] .confirm-sheet {
+  box-shadow: 0 18px 42px rgba(24, 24, 22, 0.16);
+}
+body.has-wallpaper .confirm-sheet {
+  background: color-mix(in srgb, var(--bg-elev) 86%, transparent);
+  backdrop-filter: blur(22px) saturate(160%);
+  -webkit-backdrop-filter: blur(22px) saturate(160%);
+}
+.confirm-backdrop.is-open .confirm-sheet {
+  transform: translateY(0) scale(1);
+  opacity: 1;
+}
+
+.confirm-handle-wrap {
+  display: none;
+}
+
+.confirm-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.confirm-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.35;
+}
+.confirm-message {
+  margin: 0;
+  font-size: 14px;
+  color: var(--text);
+  line-height: 1.5;
+  word-break: break-word;
+}
+.confirm-detail {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-dim);
+  line-height: 1.45;
+  word-break: break-word;
+}
+
+.confirm-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 18px;
+}
+.confirm-btn {
+  appearance: none;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  padding: 9px 16px;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease, opacity 0.15s ease;
+}
+.confirm-btn:active {
+  transform: scale(0.98);
+}
+.confirm-btn-cancel {
+  background: transparent;
+  color: var(--text);
+}
+.confirm-btn-cancel:hover {
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+}
+.confirm-btn-primary,
+.confirm-btn-warning {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.confirm-btn-primary:hover,
+.confirm-btn-warning:hover {
+  filter: brightness(1.06);
+}
+.confirm-btn-danger {
+  background: #dc2626;
+  border-color: #dc2626;
+  color: #fff;
+}
+.confirm-btn-danger:hover {
+  background: #ef4444;
+  border-color: #ef4444;
+}
+
+@media (max-width: 860px) {
+  .confirm-backdrop {
+    align-items: flex-end;
+    padding: 0;
+  }
+  .confirm-sheet {
+    max-width: none;
+    border-radius: 20px 20px 0 0;
+    border-left: none;
+    border-right: none;
+    border-bottom: none;
+    padding: 0 18px calc(16px + var(--safe-bottom));
+    transform: translateY(100%);
+    opacity: 1;
+    transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .confirm-backdrop.is-open .confirm-sheet {
+    transform: translateY(0);
+  }
+  .confirm-handle-wrap {
+    display: flex;
+    justify-content: center;
+    padding: 10px 0 8px;
+  }
+  .confirm-handle {
+    width: 36px;
+    height: 4px;
+    border-radius: 999px;
+    background: var(--border-strong);
+  }
+  .confirm-title {
+    font-size: 16.5px;
+  }
+  .confirm-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-top: 18px;
+  }
+  .confirm-btn {
+    min-height: 44px;
+    font-size: 14.5px;
+    border-radius: 12px;
+  }
+}
+
+/*zmy-live-blur-start*/
+/* 动态壁纸开启时自动减弱毛玻璃：blur 上限 8px，去掉 saturate，降低每帧 GPU 合成开销 */
+body.has-live-wallpaper .drawer-backdrop {
+  -webkit-backdrop-filter: blur(2px) !important;
+  backdrop-filter: blur(2px) !important;
+}
+body.has-live-wallpaper .modal-backdrop,
+body.has-live-wallpaper .model-sheet-backdrop,
+body.has-live-wallpaper .zmy-backdrop {
+  -webkit-backdrop-filter: blur(4px) !important;
+  backdrop-filter: blur(4px) !important;
+}
+body.has-live-wallpaper .main-header,
+body.has-live-wallpaper .scroll-bottom-btn,
+body.has-live-wallpaper .sidebar,
+body.has-live-wallpaper .composer-shell,
+body.has-live-wallpaper .zmy-image-lightbox,
+body.has-live-wallpaper .confirm-backdrop {
+  -webkit-backdrop-filter: blur(6px) !important;
+  backdrop-filter: blur(6px) !important;
+}
+body.has-live-wallpaper .run-progress,
+body.has-live-wallpaper .msg-card,
+body.has-live-wallpaper .composer-card,
+body.has-live-wallpaper .scroll-rail,
+body.has-live-wallpaper .wallpaper-picker-backdrop,
+body.has-live-wallpaper.has-wallpaper .sidebar,
+body.has-live-wallpaper.has-wallpaper .main-header,
+body.has-live-wallpaper.has-wallpaper .composer-wrap,
+body.has-live-wallpaper.has-wallpaper .composer-card,
+body.has-live-wallpaper.has-wallpaper .msg-card,
+body.has-live-wallpaper.has-wallpaper .run-progress,
+body.has-live-wallpaper.has-wallpaper .run-progress-details,
+body.has-live-wallpaper.has-wallpaper .workflow-preview,
+body.has-live-wallpaper.has-wallpaper .search-input,
+body.has-live-wallpaper.has-wallpaper .select-input,
+body.has-live-wallpaper.has-wallpaper .compact-select,
+body.has-live-wallpaper.has-wallpaper .model-chip-toggle,
+body.has-live-wallpaper.has-wallpaper .composer-collapsed-bar,
+body.has-live-wallpaper .toast:not(.hidden),
+body.has-live-wallpaper.has-wallpaper .mobile-model-sheet,
+body.has-live-wallpaper.has-wallpaper .palette-modal,
+body.has-live-wallpaper.has-wallpaper .ws-modal,
+body.has-live-wallpaper .zmy-lightbox-close,
+body.has-live-wallpaper.has-wallpaper .zmy-drawer,
+body.has-live-wallpaper.has-wallpaper .confirm-sheet {
+  -webkit-backdrop-filter: blur(8px) !important;
+  backdrop-filter: blur(8px) !important;
+}
+/*zmy-live-blur-end*/

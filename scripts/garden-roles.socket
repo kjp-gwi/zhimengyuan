@@ -1,0 +1,16 @@
+[Unit]
+Description=Garden roles on-demand worker socket (WebUI user only)
+Documentation=file:/srv/zhimengyuan/zhimengyuan-current/docs/integrations.md
+
+[Socket]
+ListenStream=/run/garden-roles.sock
+SocketUser=zhimengyuan
+SocketGroup=zhimengyuan
+SocketMode=0600
+DirectoryMode=0755
+Accept=yes
+MaxConnections=2
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

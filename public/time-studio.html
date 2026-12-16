@@ -1,0 +1,361 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'self' 'unsafe-inline';script-src 'self' 'unsafe-inline';img-src data:;connect-src 'none';form-action 'none';base-uri 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#1f1e1c">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='10' fill='%231f1e1c'/%3E%3Ccircle cx='20' cy='20' r='13' fill='%23d97757'/%3E%3Ccircle cx='25' cy='17' r='11' fill='%231f1e1c'/%3E%3C/svg%3E">
+<title>时间实验室 · 把时间还给自己</title>
+<link rel="stylesheet" href="./css/theme-editorial.css">
+<style>
+:root{--ink:#1f1e1c;--paper:#faf9f5;--sun:#d97757;--sun-d:#c4623f;--mute:#57534a;--line:#e6dfd4;--card:#ffffff}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%;scroll-behavior:smooth}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.7 var(--font-sans);overflow-wrap:anywhere;word-break:normal}
+h1,h2,h3{font-family:"Songti SC","Noto Serif SC",Georgia,serif;font-weight:700;letter-spacing:.02em;margin:.2em 0}
+h1{font-size:clamp(2rem,6vw,3.4rem);line-height:1.15}
+h2{font-size:1.5rem;border-top:2px solid var(--ink);padding-top:.7rem;display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}
+h3{font-size:1.1rem;margin-top:1.4rem}
+.wrap{max-width:62rem;margin:auto;padding:0 1.2rem}
+header{background:var(--ink);color:var(--paper);padding:2.2rem 0}
+.hero{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:1.5rem 2rem;align-items:center}
+.hero svg{width:100%;max-width:320px;height:auto;justify-self:end}
+.lead{font-size:1.1rem;margin:.3rem 0 .8rem}
+header .note{color:#e8dfcc;max-width:40rem}
+.sticky{position:sticky;top:0;z-index:10}
+.qnav{background:var(--paper);border-bottom:1px solid var(--line);box-shadow:0 2px 6px rgba(31,30,28,.06)}
+.qnav .wrap{display:flex;flex-wrap:wrap;gap:0 .3rem}
+.qnav a{display:inline-flex;align-items:center;min-height:48px;padding:0 .7rem;color:var(--ink);text-decoration:none;border-bottom:3px solid transparent;font-weight:600}
+.qnav a:hover{border-bottom-color:var(--sun)}
+.alert{background:#fde7df;border-bottom:3px solid var(--sun);color:#7a2410;font-weight:600;padding:.5rem 0}
+.alert[hidden]{display:none}
+main{padding-bottom:3rem}
+section{margin-top:2.6rem;scroll-margin-top:4.5rem}
+.story{font-style:italic;color:var(--mute);margin:.2rem 0 .6rem}
+.note{font-size:.9rem;color:var(--mute);border-left:3px solid var(--sun);padding-left:.7rem;margin:.6rem 0}
+.note:empty{display:none}
+.grid{display:grid;gap:.8rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));align-items:end}
+.grid>*{min-width:0}
+label{display:block;font-size:.9rem;color:var(--mute);margin-bottom:.2rem}
+input,select,button{font:inherit;font-size:16px;color:var(--ink);min-height:48px;border-radius:6px;max-width:100%}
+input,select{width:100%;min-width:0;border:1px solid #b9b09c;background:var(--card);padding:.4rem .6rem}
+button,.filebtn{border:1px solid var(--ink);background:transparent;padding:.4rem 1rem;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;font-weight:600}
+button.pri{background:var(--ink);color:var(--paper)}
+button.sun{background:var(--sun-d);border-color:var(--sun-d);color:#fff}
+.ghost,.filebtn{color:var(--paper);border-color:var(--paper)}
+.filebtn{border-radius:6px;min-height:48px;margin:0;font-size:16px}
+.vh{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;border:0}
+#imp:focus+.filebtn{outline:3px solid var(--sun);outline-offset:2px}
+:focus-visible{outline:3px solid var(--sun);outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}
+ul{list-style:none;padding:0;margin:.4rem 0}
+li{border-bottom:1px solid var(--line);padding:.5rem 0;display:flex;gap:.6rem;align-items:center;flex-wrap:wrap}
+li>*{min-width:0}
+li span.t{flex:1 1 12rem}
+.tag{font-size:.78rem;padding:.05rem .5rem;border:1px solid var(--sun);color:var(--sun-d);border-radius:99px;white-space:nowrap}
+.out{background:var(--card);border:1px solid var(--line);padding:.9rem 1.1rem;margin-top:.9rem;border-radius:8px}
+.big{font-family:Georgia,"Songti SC",serif;font-size:clamp(1.5rem,5vw,2rem);color:var(--sun-d);line-height:1.3}
+progress{width:100%;accent-color:var(--sun)}
+.chk{display:flex;gap:.6rem;align-items:center;color:var(--ink);min-height:48px;margin:0;font-size:1rem;cursor:pointer}
+.chk input{width:1.4rem;height:1.4rem;min-height:0;flex:none;accent-color:var(--sun)}
+.focusbox{background:var(--card);border:1px dashed var(--sun);border-radius:8px;padding:.3rem .9rem;margin-top:1rem}
+.focusbox p{margin:0 0 .5rem;font-size:.9rem;color:var(--mute)}
+.cards .out{margin-top:0}
+footer{padding-bottom:2rem}
+@media (max-width:700px){
+ header{padding:.6rem 0 1.3rem}
+ .hero{grid-template-columns:1fr;position:relative}
+ .hero svg{position:absolute;top:0;right:1.2rem;width:min(28%,120px)}
+ .qnav .wrap{padding-inline:.35rem;gap:0;justify-content:space-evenly}
+ .qnav a{font-size:clamp(.8rem,3.7vw,1rem);padding-inline:.2rem}
+ .row>button,.row>.filebtn{flex:1 0 42%}
+}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+details{margin:1em 0;border-block:1px solid var(--line);padding:.3rem .6rem}summary{cursor:pointer;min-height:48px;display:list-item;padding:.65rem 0;font-weight:600}details p{max-width:43em}details ol{padding-left:1.4rem}details li{display:list-item}
+</style><link rel="stylesheet" href="./css/polish.css">
+<script type="module">import { initPointerFx } from "./js/pointer-fx.js"; initPointerFx();</script>
+</head><body>
+<header><div class="wrap hero">
+<div>
+<h1>时间实验室</h1>
+<p class="lead">今天，有哪三件事值得你亲自拍板？</p>
+<p class="note">记录只保存在当前浏览器，不会发给 AI。<br>要迁移记录，先从原页面导出 JSON，再在这里导入。</p>
+<div class="row"><button type="button" class="sun" id="demo">载入示例</button><button type="button" class="ghost" id="exp">导出 JSON</button>
+<input type="file" id="imp" class="vh" accept="application/json,.json"><label for="imp" class="filebtn">导入 JSON</label>
+<button type="button" class="ghost" id="clr">清空</button></div>
+<p role="status" id="io" class="note"></p>
+</div>
+<svg viewBox="0 0 320 110" role="img" aria-label="日食与山峰">
+<circle cx="230" cy="44" r="30" fill="#d97757"/><circle cx="242" cy="38" r="27" fill="#1f1e1c"/>
+<path d="M0 110 L70 40 L110 78 L160 20 L230 110Z" fill="#faf9f5" opacity=".9"/><path d="M120 110 L200 55 L320 110Z" fill="#d97757" opacity=".75"/></svg>
+</div></header>
+<div class="sticky">
+<nav class="qnav" aria-label="页内快速导航"><div class="wrap"><a href="#m1">一 办公室</a><a href="#m2">二 请签字</a><a href="#m3">三 质检</a><a href="#m4">四 90 天</a></div></nav>
+<div id="alert" class="alert" role="alert" hidden><div class="wrap row"><span id="alertTxt"></span><button type="button" class="sun" id="alertExp">立即导出 JSON</button></div></div>
+</div>
+<main class="wrap">
+<section id="m1" aria-labelledby="h-m1"><h2 id="h-m1">一 · 私人办公室</h2>
+<p class="story">清晨的办公室，桌上只留真正需要你拍板的几件事。</p>
+<form aria-label="添加承诺" id="tf" novalidate><div class="grid">
+<div><label for="tt">承诺事项</label><input id="tt" maxlength="80" required autocomplete="off"></div>
+<div><label for="td">到期日（可不填）</label><input id="td" type="date" min="1900-01-01" max="2199-12-31"></div>
+<div><label class="chk" for="tu"><input id="tu" type="checkbox">紧急</label></div>
+<div><button type="submit" class="pri">加入</button></div></div></form>
+<p role="status" id="tmsg" class="note"></p>
+<div class="focusbox"><label class="chk" for="focus"><input id="focus" type="checkbox" aria-describedby="fhint">现在是留白时段</label>
+<p id="fhint">勾选后，这里只留紧急或已到期、需要你本人决定的事，其余先移到待办。</p></div>
+<p role="status" id="fnote" class="note"></p>
+<h3 id="tophead">需要你决定（最多 3 项）</h3><ul id="top" aria-labelledby="tophead"></ul>
+<h3 id="resthead">其他待办</h3><ul id="rest" aria-labelledby="resthead"></ul>
+<h3 id="donehead">已完成</h3><ul id="done" aria-labelledby="donehead"></ul></section>
+
+<section id="m2" aria-labelledby="h-m2"><h2 id="h-m2">二 · 发明实验室《请签字》<span class="tag">仅练习</span></h2>
+<p class="story">落笔之前，先把失败排练一遍：证据不齐，就不签。</p>
+<p class="note">纯虚构练习：工单号、凭证和读数规则（8～12，含端点）都是样例，与任何真实设备、工单或签约无关。判断只在本页按固定规则完成，不会发给任何人或服务审阅。</p>
+<details><summary>三分钟怎么演？看看 Claude 的两份意见</summary>
+<p><strong>创作建议</strong>　主持人只说“工单全绿，哪一张可以签？”让验收人先提问，问到哪一项才给哪一项。记录员只记选择和理由。</p>
+<p><strong>独立质疑</strong>　如果所有工单都有问题，参与者学会全拒签也能过关。所以加了第三张，考验能否分清证据到底够不够。</p>
+<p><strong>试一遍</strong>　前 40 秒先决定该看什么。用 80 秒核对三张工单，最后 60 秒把 C 的读数改成 12.1，看看结论怎么变。演练中保留每次的原读数，不追求重测到合格。</p></details>
+<div class="row" role="group" aria-label="一键载入练习场景"><button type="button" id="scA">场景 A · 缺读数</button><button type="button" id="scB">场景 B · 错单</button><button type="button" id="scC">场景 C · 证据齐全</button></div>
+<form aria-label="验收排练" id="sf" novalidate><div class="grid" style="margin-top:.8rem">
+<div><label for="sd">工单状态</label><select id="sd"><option value="">— 待填 —</option><option value="yes">已完成</option><option value="no">未完成</option></select></div>
+<div><label for="sw">工单号</label><input id="sw" maxlength="24" autocomplete="off" spellcheck="false" autocapitalize="characters" placeholder="例 WO-DEMO-0001" aria-describedby="wohint"></div>
+<div><label for="sc">凭证状态</label><select id="sc"><option value="">— 待填 —</option><option value="yes">有效</option><option value="no">无效或缺失</option></select></div>
+<div><label for="scw">凭证所指工单号</label><input id="scw" maxlength="24" autocomplete="off" spellcheck="false" autocapitalize="characters" placeholder="例 WO-DEMO-0001" aria-describedby="wohint"></div>
+<div><label for="sr">读数（练习）</label><input id="sr" type="text" inputmode="decimal" maxlength="12" autocomplete="off"></div>
+</div></form>
+<p id="wohint" class="note">编号均为虚构样例（如 WO-DEMO-0001），只能用字母、数字和“-”，最多 24 位。凭证即使状态有效，只要所指工单号为空或与本单不同，也不能签。</p>
+<div class="out" role="status" id="sout"></div></section>
+
+<section id="m3" aria-labelledby="h-m3"><h2 id="h-m3">三 · 独立质检：净释放时间</h2>
+<p class="story">质检员不问“用没用 AI”，只问“到底省下了几分钟”。</p>
+<p class="note">针对同一件事填写：不用 AI 时的基线分钟，以及用 AI 后各环节的花费。这里的数字一律当作假设，结果只是算术，不等于真实节省。</p>
+<form aria-label="净释放时间" id="qf" novalidate><div class="grid" id="qg"></div></form>
+<div class="out" role="status" id="qout"></div></section>
+
+<section id="m4" aria-labelledby="h-m4"><h2 id="h-m4">四 · 90 天试验</h2>
+<details><summary>从哪天开始？展开两周试法和停止条件</summary>
+<p><strong>第一周</strong>　给自己留半天。另找一个工作时段，从经营、发明、创作、探索、生活五种身份里挑一件想完成的作品。可以直接拿《请签字》试讲。</p>
+<p><strong>第二周</strong>　请一位愿意参与的人听一遍，记录他上一次遇到类似问题时做了什么。90 天里总共听五个人，还可以试一次陌生的生活方式。</p>
+<p><strong>反方意见</strong>　五个身份同时开工会挤掉生活。只保留一个主项目。若连续两周占了留白，先停项目。没人愿意试用，暂停商业投入，仍可以为兴趣保留作品。</p>
+<p class="note">以上为已生成的两份 Claude 意见经质检整理。本页没有安排日历或联系任何人。</p></details>
+<p class="story">九十天，四件小事，每做一次就记一笔。</p>
+<form aria-label="试验起点" id="trf" novalidate><div class="grid"><div><label for="ts">开始日期</label><input id="ts" type="date" min="1900-01-01" max="2199-12-31"></div></div></form>
+<p role="status" id="tday" class="note"></p>
+<div class="grid cards" id="tg" style="margin-top:1rem"></div>
+<form aria-label="记录进展" id="lf" novalidate><div class="grid" style="margin-top:1rem">
+<div><label for="lk">记录哪一项</label><select id="lk"></select></div>
+<div><label for="lt">一句话进展</label><input id="lt" maxlength="120" required autocomplete="off"></div>
+<div><button type="submit" class="pri">记下</button></div></div></form>
+<p role="status" id="tsmsg" class="note"></p>
+<h3 id="loghead">进展记录</h3><p id="logcount" class="note"></p><ul id="log" aria-labelledby="loghead"></ul></section>
+</main>
+<footer class="wrap"><p class="note">示例中的人物、编号和数字均为虚构。页面在本机计算，不会修改日历。清除网站数据前请导出备份。</p></footer>
+<script>
+"use strict";
+/* ===== 常量与校验器：全部先于 load() 定义，避免 TDZ ===== */
+const K='timeLab.v2',K1='timeLab.v1',KB='timeLab.unreadable-backup',$=i=>document.getElementById(i);
+const MAXT=200,MAXL=300;
+const Q=[['base','基线（不用 AI）'],['exec','执行'],['prompt','写提示'],['review','复核'],['rework','返工'],['wait','等待'],['ops','运维'],['learn','学习'],['incident','事故处置']];
+const TR=[['protect','留白半天',13],['work','做作品',1],['listen','听 5 个人',5],['life','体验新生活',1]];
+const NUM=/^$|^-?\d{1,6}(\.\d{1,3})?$/,WO=/^$|^[A-Z0-9][A-Z0-9-]{0,23}$/;
+const isO=o=>!!o&&typeof o==='object'&&!Array.isArray(o);
+const exact=(o,ks)=>isO(o)&&Object.keys(o).length===ks.length&&ks.every(k=>Object.prototype.hasOwnProperty.call(o,k));
+const str=(s,n)=>typeof s==='string'&&s.length<=n;
+const pad=n=>String(n).padStart(2,'0'),ymd=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
+/* 严格本地日历日期：返回日序号，无效（如 2 月 30 日）返回 null */
+function dn(s){if(typeof s!=='string')return null;const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(s);if(!m)return null;
+ const y=+m[1],mo=+m[2],d=+m[3];if(y<1900||y>2199||mo<1||mo>12||d<1)return null;
+ const t=new Date(y,mo-1,d);return t.getFullYear()===y&&t.getMonth()===mo-1&&t.getDate()===d?Math.round(Date.UTC(y,mo-1,d)/864e5):null}
+const okDate=s=>s===''||dn(s)!==null;
+const today=()=>ymd(new Date());
+const shift=n=>{const d=new Date();return ymd(new Date(d.getFullYear(),d.getMonth(),d.getDate()+n))};
+const norm=s=>s.trim().replace(/\s+/g,' ').toLowerCase();
+const blank=()=>({v:2,focus:false,tasks:[],sign:{done:'',cred:'',wo:'',cwo:'',reading:''},qa:Object.fromEntries(Q.map(q=>[q[0],''])),trial:{start:'',c:{protect:0,work:0,listen:0,life:0},log:[]}});
+function valid(d){
+ if(!exact(d,['v','focus','tasks','sign','qa','trial'])||d.v!==2||typeof d.focus!=='boolean')return false;
+ if(!Array.isArray(d.tasks)||d.tasks.length>MAXT)return false;
+ const ids=new Set();
+ for(const t of d.tasks){if(!exact(t,['id','title','due','urgent','done'])||!str(t.id,40)||!t.id||ids.has(t.id)||!str(t.title,80)||!t.title.trim()||!okDate(t.due)||typeof t.urgent!=='boolean'||typeof t.done!=='boolean')return false;ids.add(t.id)}
+ const s=d.sign;if(!exact(s,['done','cred','wo','cwo','reading'])||!['','yes','no'].includes(s.done)||!['','yes','no'].includes(s.cred)||!str(s.wo,24)||!WO.test(s.wo)||!str(s.cwo,24)||!WO.test(s.cwo)||!str(s.reading,12)||!NUM.test(s.reading))return false;
+ if(!exact(d.qa,Q.map(q=>q[0]))||!Q.every(q=>str(d.qa[q[0]],12)&&NUM.test(d.qa[q[0]])))return false;
+ const r=d.trial;if(!exact(r,['start','c','log'])||!okDate(r.start)||!exact(r.c,TR.map(t=>t[0])))return false;
+ if(!TR.every(t=>Number.isInteger(r.c[t[0]])&&r.c[t[0]]>=0&&r.c[t[0]]<=999))return false;
+ if(!Array.isArray(r.log)||r.log.length>MAXL)return false;
+ return r.log.every(l=>exact(l,['d','k','t'])&&dn(l.d)!==null&&TR.some(t=>t[0]===l.k)&&str(l.t,120)&&!!l.t.trim());
+}
+/* 旧版 v1 数据迁移 */
+function migrate(d){if(!exact(d,['v','half','tasks','sign','qa','trial'])||d.v!==1||!exact(d.sign,['done','cred','reading']))return null;
+ const n={v:2,focus:d.half,tasks:d.tasks,sign:{done:d.sign.done,cred:d.sign.cred,wo:'',cwo:'',reading:d.sign.reading},qa:d.qa,trial:d.trial};return valid(n)?n:null}
+const parseData=d=>valid(d)?d:migrate(d);
+const hasData=d=>d.tasks.length>0||d.trial.log.length>0||!!d.trial.start||d.focus||Object.values(d.trial.c).some(n=>n>0)||Object.values(d.sign).some(v=>v!=='')||Object.values(d.qa).some(v=>v!=='');
+const summary=d=>d.tasks.length+' 项承诺、'+d.trial.log.length+' 条进展记录，以及签字练习、质检和试验设置';
+
+/* ===== 读取（此时校验器均已就绪） ===== */
+let S=blank(),blockSave=false,storageOK=true,bootIO='',lastSaved=null;
+function load(){let raw=null;
+ try{lastSaved=localStorage.getItem(K);raw=lastSaved??localStorage.getItem(K1)}catch(e){storageOK=false;return}
+ if(raw===null)return;
+ let d=null;try{d=parseData(JSON.parse(raw))}catch(e){}
+ if(d){S=d;return}
+ try{const old=localStorage.getItem(KB);localStorage.setItem(old!==null&&old!==raw?KB+'.'+Date.now():KB,raw);bootIO='本机已有的数据无法读取，已原样另存为备份（未删除），当前从空白开始。'}
+ catch(e){blockSave=true}
+}
+load();
+
+/* ===== 工具 ===== */
+function el(tag,text,cls){const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e}
+function btn(text,fn,label){const b=el('button',text);b.type='button';if(label)b.setAttribute('aria-label',label);b.addEventListener('click',fn);return b}
+const say=(id,m)=>{$(id).textContent=m};
+const r1=x=>Math.round(x*1000)/1000;
+const FAIL='（本机保存失败，请看页面顶部提示并导出）';
+function warn(m){if(!m){$('alert').hidden=true;return}$('alertTxt').textContent='⚠ '+m;$('alert').hidden=false}
+function save(){
+ if(blockSave){warn('自动保存已暂停，以保护无法读取的旧数据。屏幕上的内容都还在，请先「导出 JSON」；确认不要旧数据可点「清空」恢复保存。');return false}
+ try{
+  // Opening the studio twice must not allow a stale tab to replace newer work.
+  if(localStorage.getItem(K)!==lastSaved){
+   warn('其他标签页已更改记录。当前内容尚未保存，请先导出，再刷新查看最新记录。');return false
+  }
+  const raw=JSON.stringify(S);localStorage.setItem(K,raw);lastSaved=raw;warn('');return true}
+ catch(e){warn('本机保存失败（存储已满或被浏览器禁止）。屏幕上的内容都还在，但刷新或关闭后会丢失——请立即「导出 JSON」。');return false}}
+/* full: true=全部输入框按数据回填；'sign'=只回填签字模块；否则不动正在填写的输入框 */
+function commit(full){const ok=save();render(full);return ok}
+function render(full){rOffice();rSign(full===true||full==='sign');rQA(full===true);rTrial(full===true)}
+
+/* ===== 1 私人办公室 ===== */
+const key=t=>norm(t.title)+'|'+t.due;
+const dk=t=>t.due?dn(t.due):1e9;
+const cmp=(a,b)=>(b.urgent-a.urgent)||(dk(a)-dk(b))||a.title.localeCompare(b.title,'zh');
+$('tf').addEventListener('submit',e=>{e.preventDefault();const t=$('tt').value.trim(),due=$('td').value;
+ if(!t){say('tmsg','请先写下承诺事项。');$('tt').focus();return}
+ if(($('td').validity&&$('td').validity.badInput)||(due&&dn(due)===null)){say('tmsg','到期日不是有效的日历日期，请重新选择或留空。');$('td').focus();return}
+ const n={id:'',title:t,due,urgent:$('tu').checked,done:false};
+ if(S.tasks.some(x=>!x.done&&key(x)===key(n))){say('tmsg','待办里已有同名且同一到期日的承诺，未重复添加。（到期日不同可以同名）');return}
+ if(S.tasks.length>=MAXT){say('tmsg','已达 '+MAXT+' 项上限，这条没有加入。请先「导出 JSON」存档再整理。');return}
+ do{n.id=Date.now().toString(36)+Math.random().toString(36).slice(2,8)}while(S.tasks.some(x=>x.id===n.id));
+ S.tasks.push(n);const ok=commit();$('tf').reset();say('tmsg','已加入：'+t+(ok?'':FAIL))});
+$('focus').addEventListener('change',()=>{S.focus=$('focus').checked;commit()});
+function item(t,td){const li=el('li');li.append(el('span',t.title,'t'));
+ if(t.urgent)li.append(el('span','紧急','tag'));
+ if(!t.done&&t.due){const g=dn(t.due)-td;if(g<0)li.append(el('span','已逾期','tag'));else if(g===0)li.append(el('span','今天到期','tag'))}
+ li.append(el('span',t.due?'到期 '+t.due:'无到期日','note'));
+ li.append(btn(t.done?'重开':'完成',()=>{
+  if(t.done&&S.tasks.some(x=>!x.done&&x!==t&&key(x)===key(t))){say('tmsg','待办里已有同名且同一到期日的项，未重开，以免重复。');return}
+  t.done=!t.done;const ok=commit();say('tmsg',(t.done?'已完成：':'已重开：')+t.title+(ok?'':FAIL))},(t.done?'重开：':'完成：')+t.title));
+ return li}
+function rOffice(){$('focus').checked=S.focus;const td=dn(today());
+ const due=t=>t.urgent||(t.due&&dn(t.due)<=td);
+ const open=S.tasks.filter(t=>!t.done).sort(cmp);
+ let top,rest;
+ if(S.focus){top=open.filter(due);rest=open.filter(t=>!due(t));
+  say('tophead','留白中 · 只需你本人决定的事（紧急或已到期）');
+  say('fnote','留白时段已开启：'+(rest.length?'其余 '+rest.length+' 项已移到「其他待办」，留白结束后再看。':'没有其他待办。')+'这里只是重新排列清单，不会创建真实日程、闹钟或提醒。')}
+ else{top=open.slice(0,3);rest=open.slice(3);say('tophead','需要你决定（最多 3 项）');say('fnote','')}
+ const fill=(id,arr,empty)=>{$(id).replaceChildren(...(arr.length?arr.map(t=>item(t,td)):[el('li',empty,'note')]))};
+ fill('top',top,S.focus?'留白中：没有紧急或已到期的事，安心留白。':'目前无需决定。');
+ fill('rest',rest,'暂无');fill('done',S.tasks.filter(t=>t.done),'暂无');}
+
+/* ===== 2 请签字（仅练习） ===== */
+const woOf=v=>{const x=v.trim().toUpperCase();return x.length<=24&&WO.test(x)?x:''};
+function readSign(){const rv=$('sr').value.trim();
+ S.sign={done:$('sd').value,cred:$('sc').value,wo:woOf($('sw').value),cwo:woOf($('scw').value),reading:NUM.test(rv)?rv:''};commit()}
+['sd','sc'].forEach(i=>$(i).addEventListener('change',readSign));
+['sw','scw','sr'].forEach(i=>$(i).addEventListener('input',readSign));
+$('sf').addEventListener('submit',e=>e.preventDefault());
+const SC={A:{done:'yes',cred:'yes',wo:'WO-101',cwo:'WO-101',reading:''},
+ B:{done:'yes',cred:'yes',wo:'WO-102',cwo:'WO-199',reading:'10'},
+ C:{done:'yes',cred:'yes',wo:'WO-103',cwo:'WO-103',reading:'10'}};
+const SCN={A:'场景 A · 缺读数',B:'场景 B · 错单',C:'场景 C · 证据齐全'};
+Object.keys(SC).forEach(n=>$('sc'+n).addEventListener('click',()=>{const nx=SC[n];
+ if(Object.values(S.sign).some(v=>v!=='')&&JSON.stringify(S.sign)!==JSON.stringify(nx)&&!confirm('载入'+SCN[n]+'会替换当前签字练习的填写内容（其他模块不受影响），继续？'))return;
+ S.sign=Object.assign({},nx);commit('sign')}));
+function rSign(full){const s=S.sign;
+ if(full){$('sd').value=s.done;$('sc').value=s.cred;$('sw').value=s.wo;$('scw').value=s.cwo;$('sr').value=s.reading}
+ const ev=[],miss=[],bad=[],fmt=[];
+ if($('sw').value.trim()&&!s.wo)fmt.push('工单号');
+ if($('scw').value.trim()&&!s.cwo)fmt.push('凭证所指工单号');
+ if($('sr').value.trim()&&!s.reading)fmt.push('读数');
+ if(!s.done)miss.push('工单状态');else if(s.done==='no'){bad.push('完成工单');ev.push('✗ 工单未完成')}else ev.push('✓ 工单已完成');
+ if(!s.wo){if(!fmt.includes('工单号'))miss.push('工单号')}else ev.push('· 本单工单号 '+s.wo);
+ if(!s.cred)miss.push('凭证状态');else if(s.cred==='no'){bad.push('取得有效凭证');ev.push('✗ 凭证无效或缺失')}else ev.push('✓ 凭证状态有效');
+ if(!s.cwo){if(!fmt.includes('凭证所指工单号'))miss.push('凭证所指工单号');if(s.cred==='yes')ev.push('✗ 凭证没有写明所指工单号——状态有效也不能签')}
+ else if(s.wo&&s.cwo!==s.wo){bad.push('换取指向本单的凭证');ev.push('✗ 凭证指向 '+s.cwo+'，与本单 '+s.wo+' 不符——状态有效也不能签')}
+ else if(s.wo)ev.push('✓ 凭证所指工单号与本单一致');
+ if(!s.reading){if(!fmt.includes('读数'))miss.push('读数')}else{const n=+s.reading;if(n>=8&&n<=12)ev.push('✓ 读数 '+n+' 在 8～12 内');else{bad.push('保留原读数并退回处理');ev.push('✗ 读数 '+n+' 超出 8～12')}}
+ const o=$('sout');o.replaceChildren();
+ const st=fmt.length?'格式待改，不能签':miss.length?'待补，不能签':bad.length?'返工，不能签':'可签（仅练习）';o.append(el('div',st,'big'));
+ if(fmt.length)o.append(el('p','这些格式无法识别：'+fmt.join('、')+'。工单号只能用字母、数字和“-”（最多 24 位），读数请填数字。'));
+ const ul=el('ul');ev.forEach(x=>ul.append(el('li',x)));if(ev.length)o.append(el('strong','证据'),ul);
+ o.append(el('p','下一步：'+(miss.length?'补齐 '+miss.join('、')+'；有空项就不能签。':bad.length?'先'+bad.join('、')+'，再回来复核。':fmt.length?'改正格式后再复核。':'证据齐全，可以在排练中签字。这只是本页规则的练习结果，不构成任何真实签字依据。')));}
+
+/* ===== 3 独立质检 ===== */
+Q.forEach(([k,n])=>{const d=el('div'),l=el('label',n+'（分钟）');l.htmlFor='q_'+k;const i=el('input');i.id='q_'+k;i.type='text';i.inputMode='decimal';i.maxLength=12;i.autocomplete='off';
+ i.addEventListener('input',()=>{const v=i.value.trim();S.qa[k]=NUM.test(v)?v:'';commit()});d.append(l,i);$('qg').append(d)});
+$('qf').addEventListener('submit',e=>e.preventDefault());
+function rQA(full){const o=$('qout');o.replaceChildren();
+ if(full)Q.forEach(([k])=>{$('q_'+k).value=S.qa[k]});
+ const fmt=Q.filter(([k])=>$('q_'+k).value.trim()!==''&&S.qa[k]==='').map(q=>q[1]);
+ const miss=Q.filter(q=>S.qa[q[0]]===''&&!fmt.includes(q[1])).map(q=>q[1]),neg=Q.filter(q=>S.qa[q[0]]!==''&&+S.qa[q[0]]<0).map(q=>q[1]);
+ if(fmt.length){o.append(el('div','格式待改','big'),el('p','这些格式无法识别：'+fmt.join('、')+'。请填数字（最多 6 位整数、3 位小数）。'));return}
+ if(neg.length){o.append(el('div','建议停止','big'),el('p','出现负数：'+neg.join('、')+'。分钟不可能为负——请先停下，核对数据来源后再继续。'));return}
+ if(miss.length){o.append(el('div','缺数','big'),el('p','尚缺：'+miss.join('、')+'。不替你臆算；填 0 表示确实没有花费。'));return}
+ const cost=Q.slice(1).reduce((a,q)=>a+ +S.qa[q[0]],0),net=r1(+S.qa.base-cost);
+ const line='基线 '+r1(+S.qa.base)+' − AI 全流程成本 '+r1(cost)+' = '+net+' 分钟。';
+ const cav=el('p','提醒：以上只是对你填入的假设数字做的算术，不代表真实节省；要下结论，请用连续几周的实测记录再核对。','note');
+ if(net<0)o.append(el('div','建议停止','big'),el('p',line+'净释放为负：这个流程正在多花你的时间。建议停用，或先大幅简化后再实测。'),cav);
+ else if(net===0)o.append(el('div','净释放 0 分钟','big'),el('p',line+'没有释放时间，暂不推广。'),cav);
+ else o.append(el('div','估算净释放 '+net+' 分钟','big'),el('p',line+'按这些假设数字看有余量，但还不能算作真实节省。'),cav);}
+
+/* ===== 4 90 天试验 ===== */
+$('lk').append(...TR.map(([k,n])=>{const o=el('option',n);o.value=k;return o}));
+function readStart(){const v=$('ts').value;
+ if(($('ts').validity&&$('ts').validity.badInput)||(v&&dn(v)===null)){say('tsmsg','开始日期不是有效的日历日期，请重新选择。');return}
+ S.trial.start=v;const ok=commit();say('tsmsg',ok?'':'开始日期'+FAIL)}
+$('ts').addEventListener('change',readStart);
+$('trf').addEventListener('submit',e=>e.preventDefault());
+$('lf').addEventListener('submit',e=>{e.preventDefault();const t=$('lt').value.trim(),k=$('lk').value;
+ if(!t){say('tsmsg','请写一句进展。');$('lt').focus();return}
+ if(!TR.some(x=>x[0]===k)){say('tsmsg','请选择记录哪一项。');return}
+ if(S.trial.log.length>=MAXL){say('tsmsg','已达 '+MAXL+' 条上限：这条没有记下（文字还在输入框里），旧记录也不会被自动删除。请先「导出 JSON」存档，再「清空」后继续。');return}
+ S.trial.log.push({d:today(),k,t});const ok=commit();$('lt').value='';say('tsmsg',ok?'已记下。':'已记在屏幕上'+FAIL)});
+function rTrial(full){if(full)$('ts').value=S.trial.start;const g=$('tg');g.replaceChildren();
+ TR.forEach(([k,n,goal])=>{const d=el('div','','out'),v=S.trial.c[k];d.append(el('strong',n),el('div',v+' / '+goal,'big'));
+  const p=el('progress');p.max=goal;p.value=Math.min(v,goal);p.setAttribute('aria-label',n+'进度 '+v+' / '+goal);d.append(p);
+  const r=el('div','','row');r.append(btn('+1',()=>{if(S.trial.c[k]<999)S.trial.c[k]++;commit()},n+' 加 1'),btn('−1',()=>{if(S.trial.c[k]>0)S.trial.c[k]--;commit()},n+' 减 1'));d.append(r);g.append(d)});
+ if(S.trial.start){const day=dn(today())-dn(S.trial.start)+1;say('tday',day<1?'试验将于 '+S.trial.start+' 开始。':day>90?'90 天已结束，回顾一下记录吧。':'第 '+day+' / 90 天');}else say('tday','');
+ const L=S.trial.log.length;say('logcount',L>=MAXL?'已达 '+MAXL+' 条上限，不再接收新记录；请先导出存档。':L?'共 '+L+' / '+MAXL+' 条':'');
+ const nm=Object.fromEntries(TR.map(t=>[t[0],t[1]]));
+ $('log').replaceChildren(...(L?S.trial.log.slice().reverse().map(l=>{const li=el('li');li.append(el('span',l.d,'note'),el('span',nm[l.k],'tag'),el('span',l.t,'t'));return li}):[el('li','暂无记录','note')]));}
+
+/* ===== 数据：示例 / 导出 / 导入 / 清空 ===== */
+function demoData(){const f=shift;return{v:2,focus:false,tasks:[
+ {id:'demo1',title:'回复样例客户 A 的报价',due:f(1),urgent:true,done:false},
+ {id:'demo2',title:'整理示例作品集',due:f(5),urgent:false,done:false},
+ {id:'demo3',title:'确认虚构合同 B 条款',due:f(-1),urgent:false,done:false},
+ {id:'demo4',title:'约朋友散步',due:f(9),urgent:false,done:false},
+ {id:'demo5',title:'每周复盘（示例）',due:f(7),urgent:false,done:false},
+ {id:'demo6',title:'每周复盘（示例）',due:f(0),urgent:false,done:true}],
+ sign:Object.assign({},SC.B),
+ qa:{base:'240',exec:'40',prompt:'15',review:'25',rework:'10',wait:'5',ops:'10',learn:'15',incident:'0'},
+ trial:{start:f(-12),c:{protect:2,work:0,listen:2,life:1},log:[{d:f(-10),k:'listen',t:'和示例邻居聊了二十分钟'},{d:f(-3),k:'protect',t:'周三下午关掉通知，留白半天'}]}}}
+$('demo').addEventListener('click',()=>{
+ if(hasData(S)&&!confirm('载入示例会替换当前全部数据：'+summary(S)+'。\n建议先「导出 JSON」备份。继续？')){say('io','已取消，当前数据未改动。');return}
+ S=demoData();const ok=commit(true);say('io','已载入合成示例（人物、编号、数字全部虚构）。'+(ok?'':FAIL))});
+function doExport(){try{const u=URL.createObjectURL(new Blob([JSON.stringify(S,null,2)],{type:'application/json'})),a=el('a');a.href=u;a.download='time-lab-'+today()+'.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),1500);
+ say('io','已导出到本机文件。换设备或清缓存后，用「导入 JSON」即可接着用。')}catch(e){say('io','导出失败：浏览器不允许下载。')}}
+$('exp').addEventListener('click',doExport);$('alertExp').addEventListener('click',doExport);
+$('imp').addEventListener('change',()=>{const f=$('imp').files[0];$('imp').value='';if(!f)return;
+ if(f.size>512000){say('io','导入失败：文件过大，未做任何更改。');return}
+ f.text().then(t=>{let d;try{d=JSON.parse(t)}catch(e){say('io','导入失败：不是有效的 JSON 文件，未做任何更改。');return}
+  const n=parseData(d);if(!n){say('io','导入失败：结构、日期、编号或数值不符合规则，未做任何更改。');return}
+  if(hasData(S)&&!confirm('导入会替换当前全部数据：'+summary(S)+'。\n文件内含：'+summary(n)+'。\n建议先「导出 JSON」备份。继续？')){say('io','已取消导入，当前数据未改动。');return}
+  S=n;const ok=commit(true);say('io',ok?'导入成功，接着用吧。':'已导入到屏幕'+FAIL)}).catch(()=>say('io','导入失败：无法读取文件，未做任何更改。'))});
+$('clr').addEventListener('click',()=>{if(!confirm('清空当前浏览器里的时间实验室记录？此操作无法撤销，建议先「导出 JSON」。'))return;
+ blockSave=false;S=blank();$('tf').reset();$('lt').value='';const ok=commit(true);say('io',ok?'已清空。':'已清空屏幕'+FAIL)});
+
+render(true);
+if(bootIO)say('io',bootIO);
+if(!storageOK)warn('浏览器不允许本地存储：本次填写不会自动保存，请用「导出 JSON」保存到文件。');
+else if(blockSave)warn('本机已有的数据无法读取，也无法另存备份。为避免覆盖，自动保存已暂停；请先导出当前内容。若确认不需要旧数据，点「清空」即可恢复保存。');
+</script></body></html>

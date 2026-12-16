@@ -1,0 +1,795 @@
+/* ── Manual Popular Wallpaper (toggled next to theme button) ─── */
+.build-version-row {
+  gap: 4px;
+}
+.build-version-bar {
+  font-size: 10px;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.build-version-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+.build-version-actions .theme-toggle-btn {
+  width: 22px;
+  height: 22px;
+}
+
+/* ── iOS-style Global Wallpaper + Frosted Glass Surfaces ─────── */
+html:has(body.has-wallpaper),
+body.has-wallpaper {
+  background: transparent !important;
+}
+body.has-wallpaper::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  background-image: var(--custom-wallpaper);
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  z-index: 0;
+  pointer-events: none;
+  animation: wallpaper-fade-in 0.35s ease-out both;
+}
+body.has-live-wallpaper::before {
+  display: none;
+}
+.live-wallpaper-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  display: none;
+  opacity: 0;
+  transition: opacity 650ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: opacity;
+}
+.live-wallpaper-layer.is-visible {
+  opacity: 1;
+}
+.live-wallpaper-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.live-wallpaper-iframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+  pointer-events: none;
+  background: #03131c;
+}
+
+.wallpaper-picker-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9000;
+  background: rgba(2, 6, 16, 0.58);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.wallpaper-picker-panel {
+  width: min(560px, 100%);
+  max-height: min(76vh, 620px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 16px;
+  background: rgba(15, 20, 34, 0.92);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+  color: #f1f5f9;
+  overflow: hidden;
+}
+
+.wallpaper-picker-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 16px 10px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+}
+
+.wallpaper-picker-title {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.wallpaper-picker-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.wallpaper-picker-clear,
+.wallpaper-picker-close {
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  background: rgba(30, 41, 59, 0.72);
+  color: #e2e8f0;
+  border-radius: 8px;
+  padding: 5px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.wallpaper-picker-clear:hover,
+.wallpaper-picker-close:hover {
+  background: rgba(51, 65, 85, 0.9);
+}
+
+.wallpaper-picker-tabs {
+  display: flex;
+  gap: 8px;
+  padding: 10px 16px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.1);
+}
+
+.wallpaper-picker-tab {
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  background: transparent;
+  color: #94a3b8;
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.wallpaper-picker-tab.active {
+  background: rgba(56, 189, 248, 0.18);
+  border-color: rgba(56, 189, 248, 0.55);
+  color: #e0f2fe;
+}
+
+.wallpaper-picker-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 10px 12px 14px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.wallpaper-picker-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  background: rgba(30, 41, 59, 0.45);
+  color: #e2e8f0;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.wallpaper-picker-item:hover {
+  border-color: rgba(56, 189, 248, 0.45);
+  background: rgba(30, 41, 59, 0.8);
+}
+
+.wallpaper-picker-item.active {
+  border-color: #38bdf8;
+  background: rgba(14, 165, 233, 0.18);
+  box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.35);
+}
+
+.wallpaper-picker-item-name {
+  font-size: 13px;
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wallpaper-picker-badge {
+  flex-shrink: 0;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.2);
+  color: #cbd5e1;
+}
+
+.wallpaper-picker-badge.webgpu {
+  background: rgba(20, 184, 166, 0.24);
+  color: #5eead4;
+}
+
+.wallpaper-picker-badge.webgl {
+  background: rgba(168, 85, 247, 0.24);
+  color: #d8b4fe;
+}
+
+.wallpaper-picker-badge.canvas {
+  background: rgba(56, 189, 248, 0.22);
+  color: #7dd3fc;
+}
+
+@media (max-width: 640px) {
+  .wallpaper-picker-backdrop {
+    align-items: flex-end;
+    padding: 0;
+  }
+  .wallpaper-picker-panel {
+    width: 100%;
+    max-height: 74vh;
+    border-radius: 18px 18px 0 0;
+    border-bottom: 0;
+  }
+  .wallpaper-picker-list {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Linear / Raycast Spotlight Reveal Highlight + Apple Magnetic Spring Press */
+@media (hover: hover) and (pointer: fine) {
+  .is-spotlight-active {
+    background-image: radial-gradient(
+      220px circle at var(--spot-x, 50%) var(--spot-y, 50%),
+      rgba(255, 255, 255, 0.17),
+      rgba(56, 189, 248, 0.08) 42%,
+      transparent 72%
+    ) !important;
+    border-color: rgba(125, 211, 252, 0.42) !important;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.24),
+      0 0 0 1px rgba(125, 211, 252, 0.22) !important;
+    transition: border-color 180ms ease, box-shadow 180ms ease, transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .is-magnetic-active {
+    transform: translate3d(var(--mag-x, 0px), var(--mag-y, 0px), 0) !important;
+    transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), border-color 180ms ease, box-shadow 180ms ease;
+  }
+}
+
+button:active,
+.quota-card:active,
+.quota-item:active,
+.thread-item:active,
+.wallpaper-picker-item:active {
+  transform: scale(0.965) !important;
+  transition: transform 90ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Thread card task-completed indicator (GPU-composited sweep + breathing badge) */
+.thread-item {
+  position: relative;
+  overflow: hidden;
+}
+
+.thread-item.just-finished-flash::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    105deg,
+    transparent 20%,
+    rgba(52, 211, 153, 0.28) 48%,
+    rgba(167, 243, 208, 0.16) 56%,
+    transparent 80%
+  );
+  transform: translate3d(-110%, 0, 0);
+  animation: threadFinishSweep 2000ms cubic-bezier(0.25, 0.8, 0.25, 1) forwards;
+  will-change: transform;
+}
+
+.thread-item.just-finished-flash.is-finish-failed::after {
+  background: linear-gradient(
+    105deg,
+    transparent 20%,
+    rgba(251, 113, 133, 0.28) 48%,
+    rgba(253, 164, 175, 0.16) 56%,
+    transparent 80%
+  );
+}
+
+@keyframes threadFinishSweep {
+  0% {
+    transform: translate3d(-110%, 0, 0);
+  }
+  100% {
+    transform: translate3d(115%, 0, 0);
+  }
+}
+
+.thread-item.is-just-completed {
+  border-color: rgba(52, 211, 153, 0.45) !important;
+  box-shadow: inset 3px 0 0 rgba(52, 211, 153, 0.85), 0 0 0 1px rgba(52, 211, 153, 0.16);
+}
+
+.thread-item.is-just-completed.is-finish-failed {
+  border-color: rgba(251, 113, 133, 0.45) !important;
+  box-shadow: inset 3px 0 0 rgba(251, 113, 133, 0.85), 0 0 0 1px rgba(251, 113, 133, 0.16);
+}
+
+.thread-done-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: 6px;
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.2);
+  flex-shrink: 0;
+}
+
+.thread-done-pill::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #34d399;
+  animation: threadDonePulse 1.8s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.thread-done-pill.failed {
+  background: rgba(244, 63, 94, 0.2);
+}
+
+.thread-done-pill.failed::before {
+  background: #fb7185;
+}
+
+@keyframes threadDonePulse {
+  0%,
+  100% {
+    transform: scale(0.9);
+    opacity: 0.7;
+  }
+  50% {
+    transform: scale(1.25);
+    opacity: 1;
+  }
+}
+
+/* Smooth first-paint & offscreen virtualization for desktop and mobile */
+.chat-messages {
+  contain: layout style;
+}
+
+.msg-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 120px;
+}
+
+.thread-list {
+  contain: layout style;
+}
+
+.thread-item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 58px;
+}
+.live-wallpaper-cursor-glow {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 360px;
+  height: 360px;
+  border-radius: 999px;
+  background: radial-gradient(circle, var(--live-glow-color, rgba(56, 189, 248, 0.22)) 0%, transparent 68%);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.35s ease;
+  will-change: transform;
+}
+@keyframes wallpaper-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+body.has-wallpaper::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(8, 12, 20, 0.10) 0%, rgba(8, 12, 20, 0.04) 50%, rgba(8, 12, 20, 0.12) 100%);
+  z-index: 0;
+  pointer-events: none;
+}
+:root[data-theme="light"] body.has-wallpaper::after {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0.02) 50%, rgba(255, 255, 255, 0.10) 100%);
+}
+body.has-wallpaper .app-shell {
+  position: relative;
+  z-index: 1;
+  background: transparent !important;
+}
+body.has-wallpaper .main-pane,
+body.has-wallpaper .chat-stage,
+body.has-wallpaper .chat-messages,
+body.has-wallpaper .empty-state,
+body.has-wallpaper .quota-dock,
+body.has-wallpaper .quota-card {
+  background: transparent !important;
+}
+body.has-wallpaper .sidebar,
+body.has-wallpaper .main-header,
+body.has-wallpaper .composer-wrap {
+  background: color-mix(in srgb, var(--bg-elev) 35%, transparent) !important;
+  backdrop-filter: blur(10px) saturate(140%);
+  -webkit-backdrop-filter: blur(10px) saturate(140%);
+}
+body.has-wallpaper .composer-card,
+body.has-wallpaper .msg-card,
+body.has-wallpaper .run-progress,
+body.has-wallpaper .run-progress-details,
+body.has-wallpaper .workflow-preview {
+  background: color-mix(in srgb, var(--bg-elev) 35%, transparent) !important;
+  backdrop-filter: blur(10px) saturate(140%);
+  -webkit-backdrop-filter: blur(10px) saturate(140%);
+}
+body.has-wallpaper .msg-card.user {
+  background: color-mix(in srgb, rgba(56, 189, 248, 0.28) 55%, transparent) !important;
+}
+
+
+/* ═══ Unified Design System, Typography, Icons & Motion Polish ═══ */
+:root {
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Typography scale */
+  --fs-title: 15px;
+  --fs-section: 12px;
+  --fs-body: 13.5px;
+  --fs-item: 13px;
+  --fs-meta: 11.5px;
+  --fs-micro: 10.5px;
+
+  /* Font weights */
+  --fw-regular: 400;
+  --fw-medium: 500;
+  --fw-semibold: 600;
+  --fw-bold: 700;
+
+  /* Unified line-heights per level */
+  --lh-tight: 1.3;
+  --lh-ui: 1.45;
+  --lh-body: 1.55;
+  --lh-code: 1.5;
+
+  /* Unified icon sizes */
+  --icon-lg: 18px;
+  --icon-md: 15px;
+  --icon-sm: 13.5px;
+  --icon-xs: 11px;
+
+  /* Motion & glass highlights */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  --focus-ring: 0 0 0 2px rgba(56, 189, 248, 0.45);
+}
+
+:root[data-theme="light"] {
+  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.7);
+  --focus-ring: 0 0 0 2px rgba(2, 132, 199, 0.38);
+}
+
+/* Global rendering crispness & layout stability */
+html, body {
+  font-family: var(--font-sans);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+.chat-messages,
+.thread-list {
+  scrollbar-gutter: stable;
+}
+
+.msg-card {
+  contain: layout style;
+  box-shadow: var(--glass-highlight), 0 4px 16px rgba(0, 0, 0, 0.14);
+  transition: border-color 0.18s var(--ease-out), box-shadow 0.22s var(--ease-out), transform 0.18s var(--ease-out);
+}
+
+.msg-card:hover {
+  border-color: var(--border-strong);
+}
+
+/* Level 1: Primary titles */
+.main-header h1,
+.main-header .thread-title,
+.sidebar-brand,
+.modal-header h3 {
+  font-size: var(--fs-title);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-tight);
+  letter-spacing: -0.01em;
+}
+
+/* Level 2: Section headers (sidebar, quota, workflow) */
+.quota-title-group strong,
+.sidebar-section-title,
+.section-label {
+  font-size: var(--fs-section);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-tight);
+  letter-spacing: 0.02em;
+}
+
+/* Level 3: Interactive list rows (same line-height across sidebar & panels) */
+.thread-item,
+.quota-row,
+.wf-step-row {
+  font-size: var(--fs-item);
+  line-height: var(--lh-ui);
+  transition: background-color 0.16s var(--ease-out), border-color 0.16s var(--ease-out), transform 0.16s var(--ease-out);
+}
+
+.thread-item-title,
+.quota-provider-name {
+  font-size: var(--fs-item);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-ui);
+}
+
+/* Level 4: Body prose */
+.msg-body,
+.msg-body.md,
+.composer-input,
+textarea {
+  font-size: var(--fs-body);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-body);
+}
+
+.msg-body.md code,
+.md-code pre,
+.md-code code {
+  font-family: var(--font-mono);
+  line-height: var(--lh-code);
+}
+
+/* Level 5: Metadata, timestamps, hints */
+.msg-header,
+.quota-row-sub,
+.thread-meta,
+.composer-hint {
+  font-size: var(--fs-meta);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-tight);
+}
+
+/* Tabular numbers prevent jitter on live quota & time updates */
+.quota-pct,
+.quota-updated,
+.msg-time,
+.rail-badge,
+.status-pill {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Unified Icon Hierarchy */
+button svg,
+.icon-btn svg,
+.theme-toggle-btn svg {
+  width: var(--icon-md);
+  height: var(--icon-md);
+  stroke-width: 1.8;
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+
+.quota-item-refresh svg,
+.msg-header button svg,
+.thread-item button svg {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  stroke-width: 1.85;
+}
+
+.quota-inline-chevron svg,
+.handle-chevron svg {
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+  stroke-width: 2;
+}
+
+/* Sleek interactive controls & focus rings */
+button,
+.icon-btn,
+.thread-item,
+.composer-card {
+  transition: background-color 0.16s var(--ease-out), border-color 0.16s var(--ease-out), color 0.16s var(--ease-out), box-shadow 0.2s var(--ease-out), transform 0.14s var(--ease-out);
+}
+
+button:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.composer-card {
+  box-shadow: var(--glass-highlight), 0 6px 24px rgba(0, 0, 0, 0.16);
+}
+
+.composer-card:focus-within {
+  box-shadow: var(--glass-highlight), 0 0 0 1px rgba(56, 189, 248, 0.35), 0 10px 30px rgba(56, 189, 248, 0.12);
+}
+
+.quota-bar-fill {
+  transition: width 0.45s var(--ease-out);
+}
+
+/* Respect OS reduced-motion preference */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+
+/* ═══ Design System v2 — consolidate real components onto shared scales ═══ */
+:root {
+  --fs-control: 12px;      /* buttons, chips, selects, secondary panels */
+  --fs-micro: 10px;        /* counters & tiny badges */
+  --r-xs: 5px;             /* badges, tiny chips */
+  --r-sm: 7px;             /* buttons, inputs, chips */
+  --r-md: 10px;            /* cards, code blocks, tables, panels */
+  --r-lg: 14px;            /* composer, modals, toasts */
+  --r-pill: 999px;
+  --row-pad-y: 7px;        /* one vertical rhythm for every list row */
+}
+
+@media (min-width: 861px) {
+  /* L1 — titles */
+  .thread-title, .ws-modal h2 { font-size: var(--fs-title); font-weight: var(--fw-semibold); line-height: var(--lh-tight); }
+  /* L2 — section headings */
+  .section-label, .quota-title-group strong, .wf-preview-title, .run-progress h3, .composer-queue-header {
+    font-size: var(--fs-section); font-weight: var(--fw-semibold); line-height: var(--lh-tight); letter-spacing: 0.02em;
+  }
+  /* L3 — list rows (same size & line-height in sidebar, quota, palette, workflow) */
+  .thread-item-title, .quota-provider-name, .quota-row-top, .palette-list li, .thread-rename-input, .wf-step-row {
+    font-size: var(--fs-item); line-height: var(--lh-ui);
+  }
+  .thread-item-title, .quota-provider-name, .wf-step-label, .wf-step-provider { font-weight: var(--fw-medium); }
+  /* L4 — prose */
+  .msg-body, .composer-input, .run-commentary, .palette-input-row input { font-size: var(--fs-body); line-height: var(--lh-body); }
+  .md-code pre code, .run-step pre { font-size: 12.5px; line-height: var(--lh-code); }
+  /* L4b — controls & secondary panels */
+  .icon-pill, .compact-select, .provider-pill, .mini-chip-btn, .model-chip-toggle, .text-btn, .primary-mini-btn,
+  .mode-tab, .attachment-chip, .composer-quote-bar, .composer-queue-item, .goal-status-bar, .goal-criteria-input,
+  .entry-banner, .archived-threads-summary, .run-step, .run-progress-summary, .workflow-preview, .msg-card.system,
+  .md-table table, .scroll-bottom-btn, .collapsed-bar-hint, .composer-collapsed-bar, .workspace-inline-name,
+  .toast, .ws-modal label, .msg-quote-ref-text, .run-status, .quota-pct, .send-btn {
+    font-size: var(--fs-control); line-height: var(--lh-ui);
+  }
+  /* L5 — metadata */
+  .thread-item-meta, .workspace-meta, .quota-row-sub, .quota-updated, .msg-header, .msg-footer, .dock-footer,
+  .build-version-bar, .mount-badge, .handoff-hint, .thread-act-btn, .msg-act-btn, .attachment-chip-size,
+  .msg-quote-ref-meta, .composer-quote-meta, .composer-queue-index, .composer-queue-btn, .md-code-head, .md-copy,
+  .wf-step-model, .wf-step-arrow, .run-recover-btn, .goal-stop-btn, .entry-banner-toggle {
+    font-size: var(--fs-meta); line-height: var(--lh-tight);
+  }
+  /* Micro — counters */
+  .queued-badge, .steered-badge, .wf-step-num { font-size: var(--fs-micro); font-weight: var(--fw-bold); }
+  /* Same vertical rhythm for same-level rows */
+  .thread-item, .quota-row, .palette-list li { padding-top: var(--row-pad-y); padding-bottom: var(--row-pad-y); }
+}
+
+/* Unified weights for interactive text */
+.text-btn, .mini-chip-btn, .mode-tab, .provider-pill, .md-copy, .goal-stop-btn, .run-recover-btn {
+  font-weight: var(--fw-medium);
+}
+
+/* Radius scale */
+.queued-badge, .steered-badge, .mount-badge { border-radius: var(--r-xs); }
+.icon-btn, .text-btn, .primary-mini-btn, .mini-chip-btn, .mode-tab, .compact-select, .md-copy, .attachment-chip,
+.thread-act-btn, .msg-act-btn, .composer-queue-btn, .run-recover-btn, .goal-stop-btn, .thread-item,
+.composer-input, .palette-input-row input, .thread-rename-input, .goal-criteria-input, .ws-modal input[type="text"] { border-radius: var(--r-sm); }
+.msg-card, .md-code, .md-table, .workflow-preview, .run-progress, .composer-quote-bar, .msg-quote-ref, .entry-banner { border-radius: var(--r-md); }
+.composer-card, .ws-modal, .toast { border-radius: var(--r-lg); }
+.provider-pill, .icon-pill, .mobile-provider-chip, .scroll-bottom-btn { border-radius: var(--r-pill); }
+
+/* Readability & polish */
+.msg-body, .run-commentary { text-wrap: pretty; overflow-wrap: anywhere; }
+.thread-title, .ws-modal h2, .wf-preview-title { text-wrap: balance; }
+.chat-messages { scroll-behavior: smooth; overscroll-behavior: contain; }
+.thread-list { overscroll-behavior: contain; }
+.thread-item-title, .quota-provider-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msg-time, .thread-item-meta, .quota-row-sub, .composer-queue-index, .wf-step-num, .queued-badge { font-variant-numeric: tabular-nums; }
+
+/* Thin, consistent webkit scrollbars (Firefox already uses scrollbar-width: thin) */
+*::-webkit-scrollbar { width: 8px; height: 8px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.14); border-radius: var(--r-pill); border: 2px solid transparent; background-clip: padding-box; }
+*::-webkit-scrollbar-thumb:hover { background-color: rgba(255, 255, 255, 0.26); }
+:root[data-theme="light"] *::-webkit-scrollbar-thumb { background-color: rgba(30, 34, 72, 0.18); }
+:root[data-theme="light"] *::-webkit-scrollbar-thumb:hover { background-color: rgba(30, 34, 72, 0.32); }
+
+/* Accent glow on primary actions */
+.send-btn:not(:disabled), .primary-mini-btn:not(:disabled) { box-shadow: 0 2px 10px rgba(56, 189, 248, 0.22); }
+.send-btn:not(:disabled):hover, .primary-mini-btn:not(:disabled):hover { box-shadow: 0 4px 18px rgba(56, 189, 248, 0.36); filter: brightness(1.06); }
+
+/* Row hover feedback — consistent across lists */
+.thread-item:not(.active):hover, .palette-list li:hover, .quota-row:hover { background-color: var(--bg-hover); }
+
+/* Images in messages never overflow, load smoothly */
+.msg-body img { max-width: 100%; height: auto; border-radius: var(--r-sm); }
+
+/* ── v2.8.14: Frosted glass for inline controls (search, model selects, run-status) ── */
+body.has-wallpaper .search-input,
+body.has-wallpaper .select-input,
+body.has-wallpaper .compact-select,
+body.has-wallpaper .model-chip-toggle,
+body.has-wallpaper .composer-collapsed-bar {
+  background: color-mix(in srgb, var(--bg-card) 28%, transparent) !important;
+  border-color: color-mix(in srgb, var(--border) 70%, rgba(255, 255, 255, 0.18)) !important;
+  box-shadow: var(--glass-highlight);
+  backdrop-filter: blur(12px) saturate(150%);
+  -webkit-backdrop-filter: blur(12px) saturate(150%);
+}
+body.has-wallpaper .search-input:focus,
+body.has-wallpaper .select-input:focus,
+body.has-wallpaper .compact-select:focus {
+  background: color-mix(in srgb, var(--bg-card) 42%, transparent) !important;
+  border-color: var(--accent) !important;
+}
+/* Native dropdown lists cannot be blurred; keep options readable */
+body.has-wallpaper .compact-select option,
+body.has-wallpaper .select-input option {
+  background: var(--bg-elev);
+  color: var(--text);
+}
+
+/* Native header Diff change badge */
+#header-diff-btn {
+  position: relative;
+}
+.header-diff-badge {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #2563eb;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+  pointer-events: none;
+  box-shadow: 0 2px 6px rgba(37, 99, 235, 0.45);
+}
+.header-diff-badge:empty {
+  display: none;
+}

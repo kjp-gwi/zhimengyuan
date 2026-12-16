@@ -1,0 +1,25 @@
+{
+  "name": "zhimengyuan",
+  "version": "3.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Zhimengyuan Workspace WebUI (Claude, Antigravity, Codex)",
+  "scripts": {
+    "start": "node --env-file-if-exists=.env server.mjs",
+    "migrate": "node archive/migrate.mjs",
+    "test": "node --test scripts/*.test.mjs",
+    "build": "npm --prefix frontend run build",
+    "setup": "npm ci && npm --prefix frontend ci && npm run build && node --env-file-if-exists=.env scripts/init.mjs",
+    "cli": "node --env-file-if-exists=.env scripts/zhimengyuan-cli.mjs"
+  },
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "devDependencies": {
+    "jsdom": "29.1.1"
+  },
+  "bin": {
+    "zhimengyuan": "scripts/zhimengyuan-cli.mjs"
+  }
+}

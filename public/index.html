@@ -1,0 +1,601 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="theme-color" content="#191918" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="执梦园" />
+    <link rel="icon" type="image/svg+xml" href="/zhimengyuan/favicon.svg" />
+    <link rel="apple-touch-icon" href="/zhimengyuan/favicon.svg" />
+    <link rel="manifest" href="/zhimengyuan/manifest.json" />
+    <link rel="modulepreload" href="/zhimengyuan/app.js" />
+    <link rel="modulepreload" href="/zhimengyuan/js/api.js" />
+    <link rel="modulepreload" href="/zhimengyuan/js/dom.js" />
+    <link rel="modulepreload" href="/zhimengyuan/js/markdown.js" />
+    <link rel="modulepreload" href="/zhimengyuan/js/thread-utils.js" />
+    <link rel="modulepreload" href="/zhimengyuan/js/vendors.js" />
+    <link rel="modulepreload" href="/zhimengyuan/js/garden.js" />
+    <title>执梦园</title>
+    <link rel="stylesheet" href="/zhimengyuan/styles.css" />
+  </head>
+  <body>
+    <div id="app" class="app-shell" data-drawer-open="false" data-sidebar-collapsed="false">
+      <!-- Mobile Drawer Backdrop -->
+      <div id="drawer-backdrop" class="drawer-backdrop" aria-hidden="true"></div>
+
+      <!-- Left Sidebar (Desktop static/collapsible, Mobile slide-over drawer) -->
+      <aside id="sidebar" class="sidebar" aria-label="对话列表">
+        <div class="sidebar-header">
+          <div class="brand">
+            <span class="brand-logo" aria-hidden="true">
+              <img src="/zhimengyuan/favicon.svg" alt="" width="34" height="34" />
+            </span>
+            <span class="brand-title">执梦园</span>
+
+          </div>
+          <div class="sidebar-header-actions">
+            <button
+              id="cmd-palette-btn"
+              type="button"
+              class="icon-pill"
+              data-tooltip="快速跳转 (⌘K / Ctrl+K)"
+              aria-label="打开命令面板"
+            >
+              <span>⌘K</span>
+            </button>
+            <button
+              id="sidebar-collapse-btn"
+              type="button"
+              class="icon-btn desktop-only"
+              data-tooltip="收起侧边栏"
+              aria-label="收起侧边栏"
+              aria-expanded="true"
+              aria-controls="sidebar"
+            >
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="15 18 9 12 15 6" />
+              </svg>
+            </button>
+            <button
+              id="sidebar-close-btn"
+              type="button"
+              class="icon-btn mobile-only"
+              data-tooltip="关闭侧边栏"
+              aria-label="关闭侧边栏"
+            >
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="18" y1="6" x2="6" y2="18" />
+                <line x1="6" y1="6" x2="18" y2="18" />
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- Scrollable History Threads -->
+        <section class="threads-section" aria-label="对话列表">
+          <div class="section-row">
+            <span class="section-label">对话列表</span>
+            <button
+              id="workday-open"
+              type="button"
+              class="mini-chip-btn"
+              aria-haspopup="dialog"
+              aria-controls="workday"
+              data-tooltip="查看今日重点、跟踪工作并核对三实例状态。"
+            >
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4 19V5M4 19h16" />
+                <path d="M8 15l3.5-4 3 2.5L19 8" />
+              </svg>
+              今日工作
+            </button>
+            <button
+              id="new-thread-btn"
+              type="button"
+              class="primary-mini-btn"
+            >
+              + 新对话
+            </button>
+          </div>
+          <input
+            id="thread-search"
+            type="search"
+            class="search-input"
+            placeholder="搜索对话名称或内容…"
+            aria-label="搜索对话名称或内容"
+          />
+          <div id="thread-status-filter" class="thread-status-filter" role="tablist" aria-label="对话状态筛选">
+            <button type="button" class="mini-chip-btn is-active" data-status-filter="all" role="tab" aria-selected="true">全部 <span class="status-pill-count" data-count-for="all">0</span></button>
+            <button type="button" class="mini-chip-btn" data-status-filter="running" role="tab" aria-selected="false">运行中 <span class="status-pill-count" data-count-for="running">0</span></button>
+            <button type="button" class="mini-chip-btn" data-status-filter="attention" role="tab" aria-selected="false" data-tooltip="失败、中断、结果未知、待核验、已退回或有未读结果">待处理 <span class="status-pill-count" data-count-for="attention">0</span></button>
+            <button type="button" class="mini-chip-btn" data-status-filter="done" role="tab" aria-selected="false" data-tooltip="已结束：单轮结束、手动确认收件与验收通过；✓ 为验收通过数">已结束 <span class="status-pill-count" data-count-for="done">0</span><span class="status-pill-verified" data-count-for="verified" hidden></span></button>
+          </div>
+          <div id="thread-list" class="thread-list" role="list">
+            <div class="thread-skel-item" aria-hidden="true"><div class="skel-line w-70"></div><div class="skel-line w-45"></div></div>
+            <div class="thread-skel-item" aria-hidden="true"><div class="skel-line w-85"></div><div class="skel-line w-25"></div></div>
+            <div class="thread-skel-item" aria-hidden="true"><div class="skel-line w-70"></div><div class="skel-line w-45"></div></div>
+          </div>
+        </section>
+
+        <!-- Bottom Dock: Subscription Quota Card + Top-Center Collapse Handle -->
+        <section
+          id="quota-dock"
+          class="quota-dock"
+          data-collapsed="false"
+          aria-label="订阅额度与底部面板"
+        >
+          <div class="quota-card">
+            <div id="quota-card-header" class="quota-card-header" role="button" tabindex="0" data-tooltip="收起/展开订阅额度">
+              <div class="quota-title-group">
+                <span class="quota-inline-chevron" aria-hidden="true">⌄</span>
+                <span class="section-label">订阅额度</span>
+                <span id="quota-updated-at" class="quota-updated">--:--:--</span>
+              </div>
+              <button
+                id="quota-refresh-btn"
+                type="button"
+                class="icon-btn"
+                data-tooltip="刷新订阅额度"
+                aria-label="刷新订阅额度"
+              >
+                <svg class="refresh-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                  <polyline points="21 3 21 9 15 9" />
+                </svg>
+              </button>
+            </div>
+
+            <div id="quota-dock-body" class="quota-dock-body">
+              <div id="quota-list" class="quota-list"></div>
+              <div class="dock-footer">
+                <button
+                  id="system-hud-btn"
+                  type="button"
+                  class="dock-hud-btn"
+                  aria-expanded="false"
+                  aria-controls="system-hud-popover"
+                  data-tooltip="点击查看双节点实时遥测（本地 + 远端 + Hermes + 门禁）"
+                >
+                  <span id="system-hud-dot" class="hud-dot is-ok" aria-hidden="true"></span>
+                  <span id="system-hud-label">本地工作区</span>
+                </button>
+                <span id="system-hud-pill" class="status-pill">待检</span>
+              </div>
+              <div id="system-hud-popover" class="system-hud-popover hidden" role="region" aria-label="双节点实时遥测"></div>
+              <div class="build-version-row">
+                <button
+                  id="build-version-bar"
+                  type="button"
+                  class="build-version-bar"
+                  aria-label="版本与发布时间，点击可查看历史版本并回退"
+                  data-tooltip="点击查看历史版本并支持一键回退"
+                >{{APP_VERSION}} · {{RELEASED_AT}}</button>
+                <div class="build-version-actions">
+                  <button id="language-toggle-btn" type="button" class="theme-toggle-btn language-toggle-btn" aria-label="切换为英文" aria-pressed="false">EN</button>
+                  <button
+                    id="bg-shuffle-btn"
+                    type="button"
+                    class="theme-toggle-btn"
+                    aria-label="切换热门背景图"
+                    data-tooltip="点击切换热门背景图（右键清除）"
+                  >
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+                      <circle cx="8.5" cy="8.5" r="1.5"></circle>
+                      <polyline points="21 15 16 10 5 21"></polyline>
+                    </svg>
+                  </button>
+                  <button
+                    id="theme-toggle-btn"
+                  type="button"
+                  class="theme-toggle-btn"
+                  aria-label="切换亮色主题"
+                  aria-pressed="false"
+                  data-tooltip="切换亮色主题"
+                >
+                  <svg class="theme-icon-sun" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="4" />
+                    <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+                  </svg>
+                  <svg class="theme-icon-moon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+                  </svg>
+                </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </aside>
+
+      <!-- Main Chat Area -->
+      <main class="main-pane">
+        <header id="main-header" class="main-header" data-expanded="false">
+          <div class="main-header-top">
+            <div class="header-left">
+              <button
+                id="sidebar-open-btn"
+                type="button"
+                class="icon-btn sidebar-open-btn"
+                data-tooltip="展开侧边栏与对话列表"
+                aria-label="打开侧边栏"
+                aria-expanded="false"
+                aria-controls="sidebar"
+              >
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="3" y1="6" x2="21" y2="6" />
+                  <line x1="3" y1="12" x2="21" y2="12" />
+                  <line x1="3" y1="18" x2="21" y2="18" />
+                </svg>
+              </button>
+              <div class="header-title-wrap">
+                <h1 id="thread-title" class="thread-title" data-i18n="加载中…">加载中…</h1>
+              </div>
+            </div>
+
+            <div class="header-actions">
+              <button
+                id="mobile-palette-btn"
+                type="button"
+                class="mini-chip-btn mobile-palette-top-btn mobile-only"
+                data-tooltip="快速跳转对话与命令 (⌘K)"
+                aria-label="快速跳转"
+              >快速跳转</button>
+              <button
+                id="header-new-thread-btn"
+                type="button"
+                class="icon-btn mobile-only"
+                data-tooltip="新建对话"
+                aria-label="新建对话"
+              >
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="12" y1="5" x2="12" y2="19" />
+                  <line x1="5" y1="12" x2="19" y2="12" />
+                </svg>
+              </button>
+              <button
+                id="header-to-workflow-btn"
+                type="button"
+                class="mini-chip-btn header-to-workflow-btn hidden"
+                data-tooltip="把当前对话交给 Hermes 工作流，由它拆分任务分给多个模型继续执行（输入框里的内容会作为补充说明）"
+                aria-label="转为工作流"
+              >🔄 转为工作流</button>
+              <button
+                id="header-consult-btn"
+                type="button"
+                class="mini-chip-btn header-consult-btn hidden"
+                aria-haspopup="dialog"
+                aria-controls="consult-dialog"
+                data-tooltip="按需请办公、实验室、独立复核三方给出意见（运行前会说明脱敏边界与远端消耗）"
+              >三方复核</button>
+              <button
+                id="header-diff-btn"
+                type="button"
+                class="icon-btn"
+                data-tooltip="查看代码变更 (Git Diff & Commit)"
+                aria-label="查看代码变更"
+              >
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="18" cy="18" r="3" />
+                  <circle cx="6" cy="6" r="3" />
+                  <path d="M13 6h3a2 2 0 0 1 2 2v7" />
+                  <line x1="6" y1="9" x2="6" y2="21" />
+                </svg>
+                <span id="header-diff-badge" class="header-diff-badge" aria-hidden="true"></span>
+              </button>
+              <button
+                id="header-terminal-btn"
+                type="button"
+                class="icon-btn"
+                data-tooltip="打开工作区终端 (PTY)"
+                aria-label="打开工作区终端"
+              >
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="4 17 10 11 4 5" />
+                  <line x1="12" y1="19" x2="20" y2="19" />
+                </svg>
+              </button>
+              <button
+                id="header-knowledge-btn"
+                type="button"
+                class="icon-btn"
+                data-tooltip="知识关联、标签与 Obsidian 导出 (Alt+K)"
+                aria-label="知识关联"
+                aria-expanded="false"
+              >
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+                  <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+                </svg>
+              </button>
+              <button
+                id="mobile-header-more-btn"
+                type="button"
+                class="icon-btn mobile-only mobile-header-more-btn"
+                data-tooltip="更多操作"
+                aria-label="更多操作"
+                aria-haspopup="menu"
+                aria-expanded="false"
+                aria-controls="mobile-header-menu"
+              >
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
+                  <circle cx="5" cy="12" r="2" />
+                  <circle cx="12" cy="12" r="2" />
+                  <circle cx="19" cy="12" r="2" />
+                </svg>
+                <span id="mobile-more-badge" class="mobile-more-badge hidden" aria-hidden="true"></span>
+              </button>
+            </div>
+          </div>
+          <div id="compare-group-bar" class="compare-group-bar" hidden></div>
+          <div id="run-status" class="run-status" role="status" aria-live="polite" hidden></div>
+        </header>
+
+        <!-- Mobile Header Overflow Action Menu (avoids cramped top-bar buttons on small screens) -->
+        <div id="mobile-header-menu" class="mobile-header-menu hidden" role="menu" aria-label="更多操作">
+          <button id="mobile-menu-palette-btn" type="button" class="mobile-header-menu-item" role="menuitem">
+            <span class="mobile-header-menu-icon" aria-hidden="true">⌘</span>
+            <span class="mobile-header-menu-label">快速跳转</span>
+            <span class="mobile-header-menu-hint">⌘K</span>
+          </button>
+          <button id="workday-mobile" type="button" class="mobile-header-menu-item" role="menuitem" aria-haspopup="dialog" aria-controls="workday">
+            <span class="mobile-header-menu-icon" aria-hidden="true">◫</span><span class="mobile-header-menu-label">今日工作</span>
+          </button>
+
+          <button id="mobile-menu-consult-btn" type="button" class="mobile-header-menu-item hidden" role="menuitem">
+            <span class="mobile-header-menu-icon" aria-hidden="true">⚖</span>
+            <span class="mobile-header-menu-label">三方复核</span>
+          </button>
+          <button id="mobile-menu-workflow-btn" type="button" class="mobile-header-menu-item hidden" role="menuitem">
+            <span class="mobile-header-menu-icon" aria-hidden="true">🔄</span>
+            <span class="mobile-header-menu-label">转为工作流</span>
+          </button>
+          <button id="mobile-menu-diff-btn" type="button" class="mobile-header-menu-item" role="menuitem">
+            <span class="mobile-header-menu-icon" aria-hidden="true">⎇</span>
+            <span class="mobile-header-menu-label">代码变更 (Git Diff)</span>
+            <span id="mobile-menu-diff-badge" class="mobile-header-menu-badge hidden"></span>
+          </button>
+          <button id="mobile-menu-terminal-btn" type="button" class="mobile-header-menu-item" role="menuitem">
+            <span class="mobile-header-menu-icon" aria-hidden="true">&gt;_</span>
+            <span class="mobile-header-menu-label">工作区终端 (PTY)</span>
+          </button>
+        </div>
+
+        <!-- Scrollable Transcript -->
+        <div class="chat-stage">
+          <div id="chat-messages" class="chat-messages" role="log" aria-live="off">
+            <div class="chat-skeleton" aria-hidden="true">
+              <div class="skel-card is-user"><div class="skel-line w-25"></div><div class="skel-line w-85"></div></div>
+              <div class="skel-card is-assistant"><div class="skel-line w-25"></div><div class="skel-line w-95"></div><div class="skel-line w-85"></div><div class="skel-line w-70"></div></div>
+            </div>
+          </div>
+          <nav id="scroll-rail" class="scroll-rail hidden" aria-label="消息导航" data-at-top="true" data-at-bottom="true">
+            <button id="scroll-top-btn" type="button" class="rail-btn" data-tooltip="回到顶部" aria-label="回到顶部"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg></button>
+            <button id="scroll-prev-btn" type="button" class="rail-btn" data-tooltip="上一条消息" aria-label="上一条消息"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 13l4-4 4 4"/></svg></button>
+            <span class="rail-progress" aria-hidden="true"><i id="scroll-rail-thumb"></i></span>
+            <button id="scroll-next-btn" type="button" class="rail-btn" data-tooltip="下一条消息" aria-label="下一条消息"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 11l4 4 4-4"/></svg></button>
+            <button id="scroll-bottom-btn" type="button" class="rail-btn rail-btn-primary" data-tooltip="回到底部" aria-label="回到底部"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg><span id="scroll-new-badge" class="rail-badge" hidden>0</span></button>
+          </nav>
+        </div>
+
+        <!-- Collapsible Composer (collapse button placed at far right of mode row) -->
+        <footer id="composer-wrap" class="composer-wrap" data-collapsed="false" data-controls-open="false">
+          <!-- Compact 1-line bar shown when composer is collapsed -->
+          <button
+            id="composer-collapsed-bar"
+            type="button"
+            class="composer-collapsed-bar"
+            aria-label="点击展开输入框"
+          >
+            <span class="collapsed-bar-left">
+              <span id="collapsed-provider-dot" class="provider-dot agy"></span>
+              <span id="collapsed-model-summary" class="collapsed-model-summary">Antigravity · Gemini 4 Neon</span>
+            </span>
+            <span class="collapsed-bar-hint">点击展开输入 ↑</span>
+          </button>
+
+          <div id="composer-body" class="composer-body">
+            <div class="composer-card">
+              <input id="file-upload-input" type="file" multiple class="hidden" />
+              <div id="composer-attachments" class="composer-attachments hidden"></div>
+              <div id="goal-status-bar" class="goal-status-bar hidden"></div>
+              <div id="composer-queue-bar" class="composer-queue-bar hidden"></div>
+              <div id="composer-quote-bar" class="composer-quote-bar hidden"></div>
+              <div class="composer-entry">
+                <div class="composer-mode-row">
+                  <select id="mobile-mode" class="mobile-only" aria-label="发送模式">
+                    <option value="normal">普通</option>
+                    <option value="workflow">工作流</option>
+                    <option value="goal">目标</option>
+                  </select>
+                  <button id="mode-normal-btn" type="button" class="mode-tab active" data-tooltip="普通模式：手动选择模型发送">普通</button>
+                  <button id="mode-workflow-btn" type="button" class="mode-tab" data-tooltip="工作流模式：自动分析任务并分配给最合适的模型">🔄 工作流</button>
+                  <button id="mode-goal-btn" type="button" class="mode-tab" data-tooltip="目标模式：设定最终目标与最大轮次，自动循环推进直到闭环">🎯 目标</button>
+                  <button
+                    id="composer-collapse-handle"
+                    type="button"
+                    class="icon-btn composer-collapse-inline"
+                    aria-expanded="true"
+                    aria-controls="composer-body"
+                    data-tooltip="收起/展开输入区（腾出更多阅读空间）"
+                    aria-label="收起或展开输入区"
+                  >
+                    <span class="handle-chevron" aria-hidden="true">⌄</span>
+                  </button>
+                </div>
+                <div id="goal-config-row" class="goal-config-row hidden">
+                  <select id="goal-max-rounds" class="compact-select" aria-label="最大推进轮次" data-tooltip="最大自动推进轮次">
+                    <option value="3">最多 3 轮</option>
+                    <option value="5" selected>最多 5 轮</option>
+                    <option value="8">最多 8 轮</option>
+                    <option value="12">最多 12 轮</option>
+                  </select>
+                  <input id="goal-criteria-input" type="text" class="goal-criteria-input" placeholder="验收条件（可选，例如：测试通过并发布上线）" />
+                </div>
+
+                <textarea
+                  id="composer-input"
+                  class="composer-input"
+                  rows="1"
+                  placeholder="输入指令… (Enter 发送，Shift+Enter 换行；可随时切换 Claude / Antigravity / Codex)"
+                ></textarea>
+              </div>
+
+              <div id="workflow-preview" class="workflow-preview hidden"></div>
+
+              <div id="handoff-hint" class="handoff-hint"></div>
+
+              <div class="composer-footer">
+                <!-- Desktop inline Provider/Model/Effort Selectors (hidden on mobile where #mobile-model-sheet is used) -->
+                <div id="composer-controls-panel" class="composer-controls-panel">
+                  <div class="composer-controls">
+                    <select id="provider-select" class="compact-select" aria-label="选择 Agent"></select>
+                    <select id="model-select" class="compact-select" aria-label="选择模型"></select>
+                    <select id="effort-select" class="compact-select" aria-label="选择思考强度" data-tooltip="思考强度"></select>
+                  </div>
+                </div>
+
+                <div class="composer-bar">
+                  <button
+                    id="composer-controls-toggle"
+                    type="button"
+                    class="model-chip-toggle mobile-only"
+                    aria-expanded="false"
+                    aria-controls="mobile-model-sheet"
+                    data-tooltip="切换 Agent、模型与思考强度"
+                  >
+                    <span id="composer-chip-dot" class="provider-dot agy"></span>
+                    <span id="composer-chip-label" class="composer-chip-label">Antigravity · Gemini 4 Neon</span>
+                    <span id="composer-chip-effort" class="composer-chip-effort hidden"></span>
+                    <span class="toggle-chevron" aria-hidden="true">▾</span>
+                  </button>
+                  <button id="upload-file-btn" type="button" class="icon-btn upload-file-btn" data-tooltip="上传文件或图片（支持多选/粘贴/拖拽）" aria-label="上传文件">📎</button>
+                  <button id="send-btn" type="button" class="send-btn">发送 ↵</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </footer>
+      </main>
+    </div>
+
+    <!-- Mobile Model & Thinking Effort Bottom Sheet (body-level to avoid backdrop-filter containing-block clipping) -->
+    <div id="model-sheet-backdrop" class="model-sheet-backdrop mobile-only" data-open="false" aria-hidden="true"></div>
+    <section
+      id="mobile-model-sheet"
+      class="mobile-model-sheet mobile-only"
+      data-open="false"
+      role="dialog"
+      aria-modal="true"
+      aria-label="模型与思考强度设置"
+      aria-hidden="true"
+    >
+      <div id="model-sheet-handle" class="model-sheet-handle-wrap" aria-hidden="true">
+        <span class="model-sheet-handle"></span>
+      </div>
+      <div class="composer-controls-sheet-head">
+        <div class="model-sheet-head-info">
+          <span class="composer-controls-sheet-title">模型与思考强度</span>
+          <span id="model-sheet-subtitle" class="model-sheet-subtitle">Antigravity · Gemini 4 Neon</span>
+        </div>
+        <button
+          id="composer-controls-close-btn"
+          type="button"
+          class="composer-controls-close-btn"
+          aria-label="收起模型设置"
+        >完成</button>
+      </div>
+      <div id="mobile-model-picker" class="mobile-model-picker" role="region" aria-label="移动端模型与思考强度选择器">
+        <div id="sheet-provider-tabs" class="sheet-provider-tabs" role="tablist" aria-label="选择 Agent"></div>
+        <div class="sheet-section-head">
+          <span class="sheet-section-label">选择模型</span>
+          <span id="sheet-model-count" class="sheet-section-meta"></span>
+        </div>
+        <div id="sheet-model-list" class="sheet-model-list" role="listbox" aria-label="模型列表"></div>
+        <div id="sheet-effort-section" class="sheet-effort-section">
+          <div class="sheet-section-head">
+            <span class="sheet-section-label">思考强度</span>
+            <span id="sheet-effort-hint" class="sheet-section-meta"></span>
+          </div>
+          <div id="sheet-effort-pills" class="sheet-effort-pills" role="radiogroup" aria-label="选择思考强度"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Command Palette Modal (Desktop centered dialog, Mobile Bottom Sheet) -->
+    <div id="palette-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="命令面板">
+      <div id="palette-modal" class="palette-modal">
+        <div id="palette-sheet-handle" class="model-sheet-handle-wrap mobile-only" aria-hidden="true">
+          <span class="model-sheet-handle"></span>
+        </div>
+        <div class="palette-input-row">
+          <input id="palette-input" type="text" placeholder="搜索对话列表、或切换模型…" />
+          <button id="palette-close-btn" type="button" class="icon-pill palette-close-btn" aria-label="关闭命令面板">
+            <span class="desktop-only">ESC</span>
+            <span class="mobile-only">完成</span>
+          </button>
+        </div>
+        <ul id="palette-list" class="palette-list" role="listbox"></ul>
+      </div>
+    </div>
+
+    <!-- Release History & Rollback Modal (Desktop centered dialog, Mobile Bottom Sheet) -->
+    <div id="release-modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="版本管理与回退">
+      <div id="release-modal" class="palette-modal release-modal">
+        <div id="release-sheet-handle" class="model-sheet-handle-wrap mobile-only" aria-hidden="true">
+          <span class="model-sheet-handle"></span>
+        </div>
+        <div class="release-modal-head">
+          <div class="model-sheet-head-info">
+            <span class="composer-controls-sheet-title">版本历史与回退</span>
+            <span id="release-modal-subtitle" class="model-sheet-subtitle">选择任意历史不可变版本一键回退</span>
+          </div>
+          <button id="release-modal-close-btn" type="button" class="icon-pill palette-close-btn" aria-label="关闭版本管理">
+            <span class="desktop-only">ESC</span>
+            <span class="mobile-only">完成</span>
+          </button>
+        </div>
+        <div id="release-modal-notice" class="release-modal-notice hidden"></div>
+        <div id="release-list" class="release-list" role="list"></div>
+      </div>
+    </div>
+
+    <!-- v2.23 工作复盘 / 三方复核：原生 dialog（showModal/close 自动处理焦点与 Esc） -->
+    <dialog id="workday" aria-labelledby="wd-title">
+      <header>
+        <h2 id="wd-title">今日工作</h2>
+        <button id="insights-open-btn" type="button" aria-haspopup="dialog" aria-controls="insights-dialog" data-tooltip="查看待你决定的事、重复劳动和已验收成果">工作复盘</button>
+        <button type="button" class="wd-refresh" aria-label="刷新今日工作">
+          <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/>
+          </svg>
+          <span>刷新</span>
+        </button>
+        <button type="button" data-key="schedule" aria-pressed="false" aria-controls="wd-content">
+          <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+            <path d="M10 2h4l.6 2.6 2 .9 2.4-1.4 2.1 3.6-2 1.8.3 2.5-.3 2.5 2 1.8-2.1 3.6-2.4-1.4-2 .9L14 22h-4l-.6-2.6-2-.9L5 19.9l-2.1-3.6 2-1.8-.3-2.5.3-2.5-2-1.8L5 4.1l2.4 1.4 2-.9Z"/>
+            <circle cx="12" cy="12" r="3.25"/>
+          </svg>
+          弹出时间
+        </button>
+        <button type="button" class="wd-close" aria-label="关闭今日工作" autofocus>
+          <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <path d="m6 6 12 12M18 6 6 18"/>
+          </svg>
+          <span>关闭</span>
+        </button>
+      </header>
+      <div role="status"></div><nav aria-label="工作分区"></nav><div id="wd-content" class="wd-body"></div>
+    </dialog>
+    <dialog id="insights-dialog" class="garden-dialog" aria-labelledby="insights-dialog-title"></dialog>
+    <dialog id="consult-dialog" class="garden-dialog" aria-labelledby="consult-dialog-title"></dialog>
+    <div id="garden-live" class="visually-hidden" role="status" aria-live="polite"></div>
+
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <script type="module" src="/zhimengyuan/app.js"></script>
+    <script type="module" src="/zhimengyuan/js/knowledge.js"></script>
+  </body>
+</html>

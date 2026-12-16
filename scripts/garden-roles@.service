@@ -1,0 +1,27 @@
+[Unit]
+Description=Garden roles worker (one process per connection)
+Documentation=file:/srv/zhimengyuan/zhimengyuan-current/docs/integrations.md
+CollectMode=inactive-or-failed
+
+[Service]
+Type=simple
+User=zhimengyuan
+Group=zhimengyuan
+ExecStart=/usr/bin/python3 -I -B /srv/zhimengyuan/zhimengyuan-current/scripts/role-worker.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+Environment=SHELL=/bin/bash LANG=C.UTF-8
+# worker 内部总时限 150s；此处为兜底硬上限
+RuntimeMaxSec=170
+TimeoutStopSec=5
+KillMode=control-group
+UMask=0077
+PrivateTmp=yes
+ProtectSystem=full
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+LimitNOFILE=256
+TasksMax=32
+MemoryMax=256M

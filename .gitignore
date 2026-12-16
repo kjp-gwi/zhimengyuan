@@ -1,0 +1,12 @@
+node_modules/
+public/zhimengyuan-studio/
+data/
+.env*
+!.env.example
+*.log
+*.db*
+*.sqlite*
+*.pem
+*.key
+__pycache__/
+.DS_Store
