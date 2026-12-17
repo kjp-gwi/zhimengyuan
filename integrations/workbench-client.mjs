@@ -1,3 +1,4 @@
+import { modelServiceTiers } from '../lib/effort.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -269,6 +270,8 @@ async function loadProviders() {
           displayName:m.displayName||modelId,
           isDefault:Boolean(m.isDefault),
           efforts,
+          serviceTiers: modelServiceTiers(id, m),
+          defaultServiceTier: m.defaultServiceTier ?? null,
           defaultEffort:m.defaultReasoningEffort||efforts[0]?.value||null,
         };
       });
@@ -338,7 +341,7 @@ export async function recoverTurn(thread, { signal } = {}) {
   if (terminal(run.status)) run.completedAt ||= run.checkedAt;
   if (turn.status==='completed' && !thread.turns.some(t=>t.id===turn.id)) {
     const text=(turn.items||[]).filter(i=>i.type==='agentMessage').map(i=>i.text||'').join('\n');
-    thread.turns.push({id:turn.id,role:'assistant',provider:run.provider,model:thread.activeModel,effort:thread.activeEffort||null,
+    thread.turns.push({id:turn.id,role:'assistant',provider:run.provider,model:thread.activeModel,effort:thread.activeEffort||null,serviceTier:thread.activeServiceTier ?? null,
       content:text||'任务已结束，未返回文本回复。请查看实际工作步骤。',createdAt:run.checkedAt,nativeThreadId:run.threadId});
   }
   return true;
@@ -470,7 +473,22 @@ export async function executeTurn(thread, content, provider, model, effort, pers
   if (!threadId) {
     threadId = await ensureThreadId();
   }
-  const startTurn = (tid, eff = effort) => retryConnRefused(() => rpc(prefix+'turn/start',{executor,threadId:tid,model,...(eff?{effort:eff}:{}),input:[{type:'text',text:content}]},startTimeoutMs, signal));
+  // A tier set on turn/start sticks to the native thread. Clear it explicitly
+  // when returning to automatic speed, even after switching providers.
+  const startTurn = (tid, eff = effort) => {
+    const tier = thread.activeServiceTier ?? null;
+    const reset = thread.tierOverrides?.[provider] === tid;
+    if (tier) {
+      thread.tierOverrides ||= {};
+      thread.tierOverrides[provider] = tid;
+      persist();
+    }
+    return retryConnRefused(() => rpc(prefix+'turn/start', {
+      executor, threadId: tid, model, ...(eff ? {effort: eff} : {}),
+      ...(tier || reset ? {serviceTier: tier} : {}),
+      input: [{type:'text', text: content}],
+    }, startTimeoutMs, signal));
+  };
   let started;
   try {
     started = await startTurn(threadId, effort);
@@ -510,6 +528,7 @@ export async function executeTurn(thread, content, provider, model, effort, pers
   }
   const turnId=started.turn?.id;
   if (!turnId) throw new Error('未取得原生任务编号，结果待核对');
+  if (!thread.activeServiceTier && thread.tierOverrides) delete thread.tierOverrides[provider];
   const startedAtMs = Date.now();
   Object.assign(thread.liveRun,{provider,threadId,turnId,status:'running',checkedAt:new Date(startedAtMs).toISOString(),lastProgressAt:new Date(startedAtMs).toISOString()});
   if (signal?.aborted) {
@@ -549,6 +568,7 @@ export async function executeTurn(thread, content, provider, model, effort, pers
             provider,
             model: thread.activeModel,
             effort: thread.activeEffort || null,
+            serviceTier: thread.activeServiceTier ?? null,
             content: `${partialText}\n\n> ⚠️ ${thread.liveRun.error}`,
             createdAt: nowIso,
             nativeThreadId: threadId,
