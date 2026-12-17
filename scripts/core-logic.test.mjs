@@ -9,6 +9,7 @@ import { modelServiceTiers } from "../lib/effort.mjs";
 import { createModelCatalogRefresh } from "../public/js/model-catalog-refresh.js";
 
 const nativeTurns = [];
+const steerCalls = [];
 const modelCalls = [];
 const quotaCalls = [];
 let agyQuotaUnavailable = false;
@@ -106,6 +107,17 @@ before(async () => {
         result = { turn: { id: turn.id } };
         break;
       }
+      case "turn/steer":
+      case "agent/turn/steer":
+        steerCalls.push(params);
+        await delay(80);
+        if (params.input[0].text === "lost") return res.destroy();
+        if (params.input[0].text === "rejected") {
+          res.writeHead(409);
+          return res.end(JSON.stringify({error: "No trusted running turn to steer"}));
+        }
+        result = { turnId: params.expectedTurnId, ...(method.startsWith("agent/") ? {queued: true, steering: false} : {}) };
+        break;
       case "agent/turn/interrupt":
         result = {};
         break;
@@ -147,6 +159,8 @@ before(async () => {
     workspaces: [{ id: "ws-test", name: "Test" }],
     threads: [
       makeThread("queue"),
+      makeThread("guide", {activeProvider: "codex", nativeSessions: {codex: "session-guide"}}),
+      makeThread("follow"),
       makeThread("speed", { activeProvider: "codex", nativeSessions: { codex: "session-speed" } }),
       makeThread("undo", {
         liveRun: { status: "paused" },
@@ -922,4 +936,66 @@ test("executeTurn auto-interrupts stalled runs and preserves partial agentMessag
   assert.equal(thread.turns.length, 1);
   assert.match(thread.turns[0].content, /代码已改好，正在等待发布/);
   assert.ok(nativeTurns.length > origLength);
+});
+
+test("steering a queued turn twice sends one RPC and returns its saved receipt", async () => {
+  const id = "guide";
+  await send(id, "current", "active");
+  const active = await waitFor(() => storedThread(id), t => t.liveRun?.status === "running");
+  const add = async text => {
+    const q = (await send(id, text, text)).data.thread.queuedTurns.at(-1);
+    return id + "/queue/" + q.id + "/steer";
+  };
+  try {
+    const url = await add("guide");
+    assert.equal((await request(url + "?expectedTurnId=obsolete", "POST")).status, 409);
+    assert.equal(steerCalls.filter(c => c.threadId === "session-guide").length, 0);
+    const results = await Promise.all([request(url, "POST"), request(url, "POST")]);
+    assert.ok(results.every(r => r.data.steered || r.data.pending), JSON.stringify(results.map(r => r.status)));
+    assert.equal((await request(url, "POST")).data.steered, true);
+    assert.equal(steerCalls.filter(c => c.threadId === "session-guide").length, 1);
+    assert.equal((await storedThread(id)).turns.filter(t => t.steered).length, 1);
+    const rejected = await add("rejected");
+    const reply = await request(rejected, "POST");
+    assert.equal(reply.data.prioritized, true);
+    assert.equal(reply.data.thread.queuedTurns[0].content, "rejected");
+    await request(rejected.replace("/steer",""), "DELETE");
+    const lost = await add("lost");
+    assert.equal((await request(lost, "POST")).data.uncertain, true);
+    assert.equal((await request(lost, "POST")).data.uncertain, true);
+    assert.equal(steerCalls.filter(c => c.input[0].text === "lost").length, 1);
+    complete(nativeTurns.find(t => t.id === active.liveRun.turnId));
+    await waitFor(() => storedThread(id), t => t.liveRun.status === "completed");
+    assert.equal((await storedThread(id)).queuedTurns[0].steerUncertain, true);
+    assert.equal(nativeTurns.filter(t => t.threadId === "session-guide").length, 1);
+    const edited = await request(lost.replace("/steer", "/edit"), "POST");
+    assert.equal(edited.data.item.content, "lost");
+    assert.equal((await storedThread(id)).queuedTurns.length, 0);
+  } finally {
+    complete(nativeTurns.find(t => t.id === active.liveRun.turnId));
+  }
+});
+
+test("executor-queued followups are acknowledged once without claiming live steering", async () => {
+  const id = "follow";
+  await send(id, "current", "active");
+  const active = await waitFor(() => storedThread(id), t => t.liveRun?.status === "running");
+  try {
+    const q = (await send(id, "follow", "follow")).data.thread.queuedTurns[0];
+    const url = id + "/queue/" + q.id + "/steer";
+    for (let i = 0; i < 2; i++) {
+      const {data} = await request(url, "POST");
+      assert.equal(data.executorQueued, true);
+      assert.ok(!data.steered);
+    }
+    assert.equal(steerCalls.filter(c => c.threadId === "session-follow").length, 1);
+    const t = await storedThread(id);
+    assert.equal(t.queuedTurns.length, 0);
+    assert.equal(t.turns.at(-1).executorQueued, true);
+    assert.ok(!t.liveRun.steeredItems?.length);
+  } finally {
+    complete(nativeTurns.find(t => t.id === active.liveRun.turnId));
+  }
+  const final = await waitFor(() => storedThread(id), t => t.liveRun.status === "completed");
+  assert.equal(final.turns.filter(t => t.executorQueued).length, 1);
 });
