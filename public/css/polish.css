@@ -1102,3 +1102,63 @@ html[lang="en"] .brand-title { font-family: system-ui, sans-serif; font-size: 18
 @media (prefers-reduced-motion: no-preference) { .is-hud-hover > .hud-edge { animation: hud-orbit 2.8s linear 1; } }
 /* Later-loaded Studio styles must not re-enable motion for reduced-motion users. */
 @media (prefers-reduced-motion: reduce) { .zmy-drawer:not(.hidden) { animation: none !important; } }
+
+#mobile-mode {
+  align-items: center;
+  gap: 3px;
+  font-weight: 600;
+}
+#mobile-mode svg { color: var(--text-muted); }
+#mode-sheet::backdrop { overflow: hidden; overscroll-behavior: contain; }
+#mode-sheet { overscroll-behavior: contain; }
+#mode-sheet .garden-dialog-head {
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px 4px 20px;
+  border: 0;
+  touch-action: none;
+}
+#mode-sheet .icon-btn { width: 44px; height: 44px; font-size: 22px; border: 0; border-radius: 50%; background: transparent; box-shadow: none; }
+#mode-sheet .garden-dialog-body { display: grid; gap: 4px; padding: 0 12px 14px; }
+#mode-sheet [data-mode] {
+  display: grid;
+  grid-template-columns: 24px 1fr 20px;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px solid transparent;
+  background: transparent;
+  text-align: start;
+  font: inherit;
+  color: var(--text);
+}
+#mode-sheet [aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 26%, transparent);
+}
+#mode-sheet [data-mode] svg {
+  max-width: none;
+  height: 22px;
+  width: 100%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+#mode-sheet [aria-pressed="false"] .mode-check { visibility: hidden; }
+#mode-sheet strong { font-size: 15px; font-weight: 600; }
+#mode-sheet small { display: block; margin-top: 3px; font-size: 13px; line-height: 1.5; color: var(--text-muted); }
+#mode-sheet button:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+#mode-sheet .garden-dialog-head::before {
+  content: "";
+  position: absolute;
+  top: 7px;
+  left: calc(50% - 18px);
+  width: 36px;
+  height: 4px;
+  background: var(--border-strong);
+  border-radius: 2px;
+}
