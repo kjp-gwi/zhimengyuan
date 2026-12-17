@@ -18,7 +18,7 @@ import {looksLikeLargeTask,planWorthSuggesting,buildWorkflowHandoffTask} from '.
 import {sendJson,readJsonBody,readRawBody} from './lib/http-utils.mjs';
 import {createStaticHandler} from './lib/static.mjs';
 import {buildDailyBackdropSvg} from './lib/backdrop.mjs';
-import {resolveEffort} from './lib/effort.mjs';
+import {resolveEffort, validServiceTier} from './lib/effort.mjs';
 import {getPopularWallpapers, getWeeklyShaders} from './lib/wallpapers.mjs';
 import {searchThreads} from './lib/thread-search.mjs';
 import {upsertHermesSyncThread} from './lib/hermes-sync.mjs';
@@ -297,6 +297,7 @@ function launchThreadTurn(thread, item) {
   thread.activeProvider = nextProvider;
   thread.activeModel = nextModel;
   thread.activeEffort = nextEffort;
+  thread.activeServiceTier = item.serviceTier ?? null;
   if (thread.turns.length === 0 && thread.title === "新对话") {
     thread.title = content.slice(0, 32);
   }
@@ -307,6 +308,7 @@ function launchThreadTurn(thread, item) {
     provider: nextProvider,
     model: nextModel,
     effort: nextEffort,
+    serviceTier: thread.activeServiceTier,
     content,
     ...(quotedTurn ? { quotedTurn: { id: quotedTurn.id, role: quotedTurn.role, roleLabel: quotedTurn.roleLabel, preview: quotedTurn.preview,
       ...(quotedTurn.chars ? { chars: quotedTurn.chars, sha256: quotedTurn.sha256 } : {}),
@@ -473,6 +475,7 @@ function advanceGoalIfNeeded(threadId) {
     provider: thread.goal.provider || thread.activeProvider,
     model: thread.goal.model || thread.activeModel,
     effort: thread.goal.effort || thread.activeEffort,
+    serviceTier: thread.goal.serviceTier,
     clientRequestId: `goal-${thread.goal.id}-r${thread.goal.round}`,
   });
 }
@@ -842,6 +845,7 @@ function summarizeThread(thread) {
         provider: q.provider,
         model: q.model,
         effort: q.effort,
+        serviceTier: q.serviceTier ?? null,
         queuedAt: q.queuedAt,
         content: String(q.content || "").slice(0, 160),
       }))
@@ -853,6 +857,7 @@ function summarizeThread(thread) {
     activeProvider: thread.activeProvider,
     activeModel: thread.activeModel,
     activeEffort: thread.activeEffort ?? null,
+    activeServiceTier: thread.activeServiceTier ?? null,
     createdAt: thread.createdAt,
     updatedAt: thread.updatedAt,
     ...(thread.pinned ? { pinned: true } : {}),
@@ -1404,6 +1409,10 @@ export function createServer({workdaySource, guard}={}) {
         if (!providerMeta.models.includes(model)) return sendJson(res, 400, { error: "未知模型，请刷新模型列表" });
         const store = readStore();
         const workspaceId = body.workspaceId || store.workspaces[0]?.id;
+        const serviceTier = body.serviceTier ?? null;
+        if (!validServiceTier(providerMeta, model, serviceTier)) {
+          return sendJson(res, 400, { error: "当前模型不支持所选速度，请刷新模型列表" });
+        }
         const effortResolved = resolveEffort(providerMeta, model, body.effort, null);
         if (effortResolved.invalid) return sendJson(res,400,{error:'请选择该模型支持的真实思考强度'});
         const now = new Date().toISOString();
@@ -1414,6 +1423,7 @@ export function createServer({workdaySource, guard}={}) {
           activeProvider: providerMeta.id,
           activeModel: model,
           activeEffort: effortResolved.effort,
+          activeServiceTier: serviceTier,
           createdAt: now,
           updatedAt: now,
           turns: [],
@@ -1555,6 +1565,10 @@ export function createServer({workdaySource, guard}={}) {
         const providerMeta = PROVIDERS.find((p) => p.id === nextProvider);
         if (!providerMeta) return sendJson(res, 400, { error: "未知执行器" });
         const nextModel = body.model || providerMeta.defaultModel;
+        const serviceTier = body.serviceTier ?? null;
+        if (!validServiceTier(providerMeta, nextModel, serviceTier)) {
+          return sendJson(res, 400, { error: "当前模型不支持所选速度，请刷新模型列表" });
+        }
         const effortResolved = resolveEffort(providerMeta, nextModel, body.effort, thread.activeEffort);
         const nextEffort = effortResolved.invalid ? null : effortResolved.effort;
         const maxRounds = Math.min(12, Math.max(1, Number(body.maxRounds) || 5));
@@ -1574,6 +1588,7 @@ export function createServer({workdaySource, guard}={}) {
           provider: nextProvider,
           model: nextModel,
           effort: nextEffort,
+          serviceTier,
           startedAt: now,
           updatedAt: now,
         };
@@ -1591,6 +1606,7 @@ export function createServer({workdaySource, guard}={}) {
           provider: nextProvider,
           model: nextModel,
           effort: nextEffort,
+          serviceTier,
           clientRequestId: `goal-${thread.goal.id}-r1`,
         });
         return sendJson(res, 202, { thread, userTurn, goal: thread.goal, accepted: true });
@@ -1871,7 +1887,8 @@ export function createServer({workdaySource, guard}={}) {
           const existing = prior || current.queuedTurns?.find(q => q.clientRequestId === requestId);
           if (!existing) return false;
           if (existing.content !== content || existing.provider !== (body.provider || existing.provider)
-              || existing.model !== (body.model || existing.model)) {
+              || existing.model !== (body.model || existing.model)
+              || (existing.serviceTier ?? null) !== (body.serviceTier ?? null)) {
             sendJson(res, 409, { error: "请求编号已用于其他内容" });
           } else {
             const receipt = prior ? { userTurn: prior } : { queued: true, queueLength: current.queuedTurns.length };
@@ -1908,6 +1925,10 @@ export function createServer({workdaySource, guard}={}) {
           freshThread.liveRun = null;
           isBusy = false;
         }
+        const serviceTier = body.serviceTier ?? null;
+        if (!validServiceTier(providerMeta, nextModel, serviceTier)) {
+          return sendJson(res, 400, { error: "当前模型不支持所选速度，请刷新模型列表" });
+        }
         const effortResolved = resolveEffort(providerMeta, nextModel, body.effort, freshThread.activeEffort);
         if (effortResolved.invalid) return sendJson(res,400,{error:'请选择该模型支持的真实思考强度'});
         const nextEffort = effortResolved.effort;
@@ -1924,6 +1945,7 @@ export function createServer({workdaySource, guard}={}) {
             provider: nextProvider,
             model: nextModel,
             effort: nextEffort,
+            serviceTier,
             attachments,
             ...(quotedTurn ? { quotedTurn } : {}),
             queuedAt: new Date().toISOString(),
@@ -1933,7 +1955,7 @@ export function createServer({workdaySource, guard}={}) {
           drainQueuedTurn(freshThread.id);
           return sendJson(res, 202, { thread: freshThread, queued: true, queueLength: freshThread.queuedTurns.length, accepted: true });
         }
-        const userTurn = launchThreadTurn(freshThread, { content, provider: nextProvider, model: nextModel, effort: nextEffort, clientRequestId: requestId, attachments, quotedTurn });
+        const userTurn = launchThreadTurn(freshThread, { content, provider: nextProvider, model: nextModel, effort: nextEffort, serviceTier, clientRequestId: requestId, attachments, quotedTurn });
         sendJson(res, 202, { thread: freshThread, userTurn, accepted: true });
         return;
 
