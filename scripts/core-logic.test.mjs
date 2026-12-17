@@ -135,6 +135,14 @@ before(async () => {
     workspaces: [{ id: "ws-test", name: "Test" }],
     threads: [
       makeThread("queue"),
+      makeThread("undo", {
+        liveRun: { status: "paused" },
+        queuedTurns: ["one", "two", "three"].map(id => ({
+          id, clientRequestId: id, content: id, attachments: [{ storedName: "sample.txt" }],
+          quotedTurn: { id: "original" }, model: "test", effort: "high",
+        })),
+      }),
+      makeThread("undo-idle"),
       makeThread("replay"),
       makeThread("stop"),
       makeThread("refresh", {
@@ -312,6 +320,41 @@ test("queued turns drain in FIFO order and persist concurrent thread metadata ch
   assert.deepEqual(saved.turns.filter((turn) => turn.role === "user").map((turn) => turn.content), ["first", "second", "third"]);
   assert.equal(saved.turns.filter((turn) => turn.role === "assistant").length, 3);
   assert.deepEqual(nativeTurns.filter((turn) => turn.threadId === "session-queue").map((turn) => turn.input), ["first", "second", "third"]);
+});
+
+test("queue deletion survives reread, restores in order once, and excludes edits", async () => {
+  const original = (await storedThread("undo")).queuedTurns;
+  for (const id of ["one", "two"]) {
+    assert.equal((await request("undo/queue/" + id, "DELETE")).status, 200);
+  }
+  assert.equal((await send("undo", "one", "one")).status, 409);
+  assert.equal((await request("undo/queue/one", "DELETE")).status, 404);
+  for (const id of ["one", "two"]) {
+    const url = "undo/queue/" + id + "/restore";
+    const pair = await Promise.all([request(url, "POST"), request(url, "POST")]);
+    assert.deepEqual(pair.map(r => r.status).sort(), [200, 404]);
+  }
+  const saved = await storedThread("undo");
+  assert.equal(saved.liveRun.status, "paused");
+  assert.deepEqual(saved.queuedTurns.map(({queueOrder, ...q}) => q), original);
+  assert.equal((await request("undo/queue/two/edit", "POST")).status, 200);
+  assert.equal((await request("undo/queue/two/restore", "POST")).status, 404);
+});
+
+test("deleted work stays out of execution until restored to an idle thread", async () => {
+  const id = "undo-idle";
+  await send(id, "first", "active");
+  const running = await waitFor(() => storedThread(id), t => t.liveRun?.status === "running");
+  const queued = await send(id, "second", "later");
+  const url = id + "/queue/" + queued.data.thread.queuedTurns[0].id;
+  assert.equal((await request(url, "DELETE")).status, 200);
+  complete(nativeTurns.find(t => t.id === running.liveRun.turnId));
+  await waitFor(() => storedThread(id), t => t.liveRun.status === "completed");
+  assert.equal((await request(url + "/restore", "POST")).status, 200);
+  const next = await waitFor(() => storedThread(id), t => t.liveRun.clientRequestId === "second" && t.liveRun.status === "running");
+  assert.equal((await request(url + "/restore", "POST")).status, 404);
+  complete(nativeTurns.find(t => t.id === next.liveRun.turnId));
+  await waitFor(() => storedThread(id), t => t.liveRun.status === "completed");
 });
 
 test("replaying a queued submission stores one queue entry", async () => {
