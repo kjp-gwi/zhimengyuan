@@ -986,31 +986,30 @@ function renderSpeedControls(detail) {
   const select = $("speed-select");
   select.classList.toggle("hidden", !enabled && !unavailable);
   $("sheet-speed-section").classList.toggle("hidden", !enabled && !unavailable);
-  if (!detail?.serviceTiers?.includes(state.selectedServiceTier)) state.selectedServiceTier = null;
+  // Catalog defaults are hints. Only an explicit request selects priority.
+  if (!enabled) state.selectedServiceTier = null;
+  else if (state.selectedServiceTier !== "priority") state.selectedServiceTier = "default";
   if (!enabled && !unavailable) return;
-  const hint = unavailable ? "快速需执行器支持及额外用量额度"
-    : detail.defaultServiceTier === "priority" ? "默认请求快速，可能额外计费" : "快速可能额外计费，也可能按标准处理";
+  const hint = unavailable ? "快速需执行器支持及额外用量额度" : "快速可能额外计费，也可能按标准处理";
   $("speed-hint").textContent = hint;
   select.dataset.tooltip = hint;
-  select.options[1].hidden = unavailable;
-  select.options[1].disabled = unavailable;
-  select.options[2].disabled = unavailable;
-  select.options[2].textContent = unavailable ? "快速不可用 · 需额外用量额度" : "速度: 快速";
-  select.value = state.selectedServiceTier ?? "";
+  const fast = select.querySelector('option[value="priority"]');
+  fast.disabled = unavailable;
+  fast.textContent = unavailable ? "快速不可用 · 需额外用量额度" : "速度: 快速";
+  select.value = state.selectedServiceTier ?? "default";
   for (const radio of document.querySelectorAll('input[name="sheet-speed"]')) {
-    radio.disabled = unavailable && radio.value !== "";
+    radio.disabled = unavailable && radio.value === "priority";
     radio.checked = radio.value === select.value;
-    radio.parentElement.classList.toggle("hidden", unavailable && radio.value === "default");
     radio.parentElement.classList.toggle("active", radio.checked);
   }
 }
 
 function selectSpeed(event) {
   const value = event.target.value;
-  if (value === (state.selectedServiceTier ?? "")) return;
+  if (value === (state.selectedServiceTier ?? "default")) return;
   const list = $("sheet-model-list");
   const position = list.scrollTop;
-  state.selectedServiceTier = value || null;
+  state.selectedServiceTier = value;
   haptic(6);
   renderProviderControls();
   list.scrollTop = position;
@@ -1095,8 +1094,9 @@ function renderProviderControls() {
   if ($("composer-chip-label")) $("composer-chip-label").textContent = `${shortProvider} · ${friendlyModel}`;
   const chipEffortEl = $("composer-chip-effort");
   if (chipEffortEl) {
-    if (effortShort || speed) {
-      chipEffortEl.textContent = [effortShort, speed].filter(Boolean).join(" · ");
+    const fastTag = state.selectedServiceTier === "priority" ? speed : "";
+    if (effortShort || fastTag) {
+      chipEffortEl.textContent = [effortShort, fastTag].filter(Boolean).join(" · ");
       chipEffortEl.classList.remove("hidden");
     } else {
       chipEffortEl.textContent = "";
