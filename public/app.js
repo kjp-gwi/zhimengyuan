@@ -2916,7 +2916,12 @@ async function sendMessage() {
     attachmentsByThread.delete(draftKey);
     attachmentsByThread.delete(currentDraftKey());
     renderComposerAttachments();
-    if(result.queued)showToast(`已追加到任务队列（第 ${result.queueLength||1} 条），当前任务完成后自动执行`);
+    if (result.queued) {
+      const position = result.queueLength || 1;
+      showToast(isMobileViewport()
+        ? t("已排队 · 第 {position} 条", { position })
+        : `已追加到任务队列（第 ${position} 条），当前任务完成后自动执行`);
+    }
     autoResizeComposer();renderThreads();
     if(state.activeThreadId===threadId)renderMessages();
   } catch(error) {
