@@ -106,7 +106,7 @@ export function showConfirmDialog({
       } else if (e.key === "Enter") {
         e.preventDefault();
         e.stopPropagation();
-        close(true);
+        close(e.target === confirmBtn || (tone !== "danger" && e.target !== cancelBtn));
       }
     };
 
