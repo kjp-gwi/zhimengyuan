@@ -305,6 +305,7 @@ function launchThreadTurn(thread, item) {
     id: `turn-${crypto.randomBytes(4).toString("hex")}`,
     role: "user",
     clientRequestId: requestId,
+    ...(item.id ? { queueId: item.id } : {}),
     provider: nextProvider,
     model: nextModel,
     effort: nextEffort,
@@ -345,7 +346,7 @@ function launchThreadTurn(thread, item) {
     if (Array.isArray(cur.turns)) {
       const seen = new Set((thread.turns || []).map((t) => t.id));
       for (const t of cur.turns) {
-        if (t?.steered && t.id && !seen.has(t.id)) {
+        if ((t?.steered || t?.executorQueued) && t.id && !seen.has(t.id)) {
           thread.turns.push(t);
           seen.add(t.id);
         }
@@ -615,7 +616,7 @@ function resumeWorkflows() {
     }
   }
 }
-const steering = new Set();
+const steering = new Map();
 
 // Give existing entries stable positions even when several are removed and restored out of order.
 function numberQueue(thread) {
@@ -632,6 +633,7 @@ function drainQueuedTurn(threadId) {
   const latest = readStore().threads.find(t => t.id === threadId);
   if (!latest || !Array.isArray(latest.queuedTurns) || latest.queuedTurns.length === 0) return;
   if (latest.liveRun && !terminal(latest.liveRun.status)) return;
+  if (latest.queuedTurns[0].steerUncertain) return;
   const next = latest.queuedTurns.shift();
   launchThreadTurn(latest, next);
 }
@@ -842,6 +844,7 @@ function summarizeThread(thread) {
     ? thread.queuedTurns.map((q) => ({
         id: q.id,
         clientRequestId: q.clientRequestId,
+        ...(q.steerUncertain ? { steerUncertain: true } : {}),
         provider: q.provider,
         model: q.model,
         effort: q.effort,
@@ -1703,56 +1706,82 @@ export function createServer({workdaySource, guard}={}) {
       if (queueSteerMatch && req.method === "POST") {
         const [, threadId, queueId] = queueSteerMatch;
         const initial = readStore().threads.find(t => t.id === threadId);
-        const item = initial?.queuedTurns?.find(q => q.id === queueId);
-        if (!item) return sendJson(res, 404, { error: "Queued turn not found" });
+        if (!initial) return sendJson(res, 404, { error: "会话不存在" });
+        const item = initial.queuedTurns?.find(q => q.id === queueId);
+        if (!item) {
+          const prior = initial.turns.find(t => t.queueId === queueId);
+          if (!prior) return sendJson(res, 404, { error: "排队任务已变更" });
+          return sendJson(res, 200, { thread: initial, userTurn: prior, steered: !!prior.steered,
+            executorQueued: !!prior.executorQueued, alreadyStarted: !prior.steered && !prior.executorQueued });
+        }
+        if (steering.get(threadId) === queueId) return sendJson(res, 202, { pending: true });
         if (steering.has(threadId)) return sendJson(res, 409, { error: "正在引导，请稍后再试" });
-        steering.add(threadId);
-        let prioritized = false;
+        if (item.steerUncertain) return sendJson(res, 202, { uncertain: true, thread: initial });
+        const run = initial.liveRun;
+        const target = searchParams.get("expectedTurnId");
+        if (target && target !== run?.turnId) return sendJson(res, 409, { error: "当前任务已切换" });
+        steering.set(threadId, queueId);
         try {
-          await steerTurn(initial, buildQuotePrompt(initial, item.quotedTurn) + item.content);
-        } catch {
-          prioritized = true;
+          const canSteer = run?.status === "running" && run.threadId && run.turnId;
+          let prioritized = !canSteer;
+          let receipt;
+          if (canSteer) {
+            const prompt = buildQuotePrompt(initial, item.quotedTurn) + item.content + buildAttachmentPromptSuffix(item.attachments);
+            // Persist a hold before dispatch. A lost acknowledgement must never auto-run as a second turn.
+            item.steerUncertain = true;
+            saveThread(initial);
+            try {
+              receipt = await steerTurn(initial, prompt);
+              // An agent can accept the input as a follow-up instead of injecting it.
+              if (receipt?.turn?.id && !receipt.turnId) receipt = { ...receipt, queued: true };
+              prioritized = receipt?.steering === false && !receipt.queued;
+              if (!prioritized && receipt?.queued !== true && (receipt?.turnId ? receipt.turnId !== run.turnId : receipt?.steering !== true)) {
+                return sendJson(res, 202, { uncertain: true });
+              }
+            } catch (error) {
+              if (!error.definitive || error.httpStatus >= 500 || error.httpStatus === 408 || /timed? ?out|unknown outcome|outcome unknown|disconnected|connection (closed|lost)/i.test(error.message)) {
+                return sendJson(res, 202, { uncertain: true });
+              }
+              prioritized = true;
+            }
+          }
+          const thread = readStore().threads.find(t => t.id === threadId);
+          const idx = thread?.queuedTurns?.findIndex(q => q.id === queueId) ?? -1;
+          if (idx < 0) return sendJson(res, 404, { error: "排队任务已变更" });
+          const [current] = thread.queuedTurns.splice(idx, 1);
+          delete current.steerUncertain;
+          thread.updatedAt = new Date().toISOString();
+          if (prioritized) {
+            if (idx > 0) {
+              numberQueue(thread);
+              current.queueOrder = thread.queuedTurns[0].queueOrder - 1;
+            }
+            thread.queuedTurns.unshift(current);
+            saveThread(thread);
+            return sendJson(res, 200, { ok: true, prioritized, thread });
+          }
+          const executorQueued = receipt.queued === true;
+          const userTurn = {
+            id: `turn-${crypto.randomBytes(4).toString("hex")}`,
+            role: "user", queueId, clientRequestId: item.clientRequestId,
+            provider: run.provider || initial.activeProvider, model: initial.activeModel,
+            effort: initial.activeEffort, serviceTier: initial.activeServiceTier ?? null,
+            content: item.content, ...(executorQueued ? { executorQueued } : { steered: true }),
+            ...(item.attachments?.length ? { attachments: item.attachments } : {}),
+            ...(item.quotedTurn ? { quotedTurn: item.quotedTurn } : {}),
+            createdAt: thread.updatedAt,
+          };
+          thread.turns.push(userTurn);
+          if (!executorQueued && thread.liveRun?.turnId === run.turnId) {
+            thread.liveRun.steeredItems ||= [];
+            thread.liveRun.steeredItems.push({ id: userTurn.id, content: item.content, at: thread.updatedAt });
+          }
+          saveThread(thread);
+          return sendJson(res, 200, { thread, userTurn, steered: !executorQueued, executorQueued, inFlight: !executorQueued });
         } finally {
           steering.delete(threadId);
           setImmediate(() => drainQueuedTurn(threadId));
         }
-        // The live run and other submissions can change while the provider responds.
-        const thread = readStore().threads.find(t => t.id === threadId);
-        const idx = thread?.queuedTurns?.findIndex(q => q.id === queueId) ?? -1;
-        if (idx < 0) return sendJson(res, 404, { error: "Queued turn not found" });
-        const [current] = thread.queuedTurns.splice(idx, 1);
-        if (prioritized) {
-          if (idx > 0) {
-            numberQueue(thread);
-            current.queueOrder = thread.queuedTurns[0].queueOrder - 1;
-            thread.queuedTurns.unshift(current);
-            thread.updatedAt = new Date().toISOString();
-            saveThread(thread);
-          }
-          return sendJson(res, 200, { ok: true, prioritized, thread,
-            message: "当前执行器暂不支持运行中实时注入，已自动置顶为下一条优先执行" });
-        }
-        const now = new Date().toISOString();
-        const userTurn = {
-          id: `turn-${crypto.randomBytes(4).toString("hex")}`,
-          role: "user",
-          clientRequestId: item.clientRequestId,
-          provider: item.provider || thread.activeProvider,
-          model: item.model || thread.activeModel,
-          effort: item.effort || thread.activeEffort,
-          content: item.content,
-          steered: true,
-          ...(item.quotedTurn ? { quotedTurn: item.quotedTurn } : {}),
-          createdAt: now,
-        };
-        thread.turns.push(userTurn);
-        if (thread.liveRun) {
-          thread.liveRun.steeredItems ||= [];
-          thread.liveRun.steeredItems.push({ id: userTurn.id, content: item.content, at: now });
-        }
-        thread.updatedAt = now;
-        saveThread(thread);
-        return sendJson(res, 200, { thread, userTurn, steered: true, inFlight: true });
       }
 
       const queueMatch = pathname.match(/^\/api\/threads\/([^/]+)\/queue\/([^/]+)(?:\/(restore|edit))?$/);
@@ -1781,6 +1810,7 @@ export function createServer({workdaySource, guard}={}) {
         source.splice(idx, 1);
         thread.updatedAt = new Date().toISOString();
         saveThread(thread);
+        if (item.steerUncertain && !restore) setImmediate(() => drainQueuedTurn(threadId));
         if (restore) {
           drainQueuedTurn(threadId);
           return sendJson(res, 200, { thread: readStore().threads.find(t => t.id === threadId), restored: true });
