@@ -405,11 +405,10 @@
               <div id="composer-quote-bar" class="composer-quote-bar hidden"></div>
               <div class="composer-entry">
                 <div class="composer-mode-row">
-                  <select id="mobile-mode" class="mobile-only" aria-label="发送模式">
-                    <option value="normal">普通</option>
-                    <option value="workflow">工作流</option>
-                    <option value="goal">目标</option>
-                  </select>
+                  <button id="mobile-mode" type="button" class="mobile-only" aria-haspopup="dialog" aria-controls="mode-sheet" aria-labelledby="mode-heading mode-current">
+                    <span id="mode-current">普通</span>
+                    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 10 4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  </button>
                   <button id="mode-normal-btn" type="button" class="mode-tab active" data-tooltip="普通模式：手动选择模型发送">普通</button>
                   <button id="mode-workflow-btn" type="button" class="mode-tab" data-tooltip="工作流模式：自动分析任务并分配给最合适的模型">🔄 工作流</button>
                   <button id="mode-goal-btn" type="button" class="mode-tab" data-tooltip="目标模式：设定最终目标与最大轮次，自动循环推进直到闭环">🎯 目标</button>
@@ -481,7 +480,29 @@
       </main>
     </div>
 
-    <!-- Mobile Model & Thinking Effort Bottom Sheet (body-level to avoid backdrop-filter containing-block clipping) -->
+    <dialog id="mode-sheet" class="garden-dialog" aria-labelledby="mode-heading" closedby="any">
+      <header class="garden-dialog-head">
+        <h2 class="garden-dialog-title" id="mode-heading">工作方式</h2>
+        <button type="button" class="icon-btn" aria-label="关闭">×</button>
+      </header>
+      <div class="garden-dialog-body">
+        <button type="button" data-mode="normal" aria-pressed="true">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 18H3V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-8l-6 4zM8 9h8m-8 4h5"/></svg>
+          <span><strong>普通</strong><small>自己选模型，直接对话</small></span>
+          <svg class="mode-check" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>
+        </button>
+        <button type="button" data-mode="workflow" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="2" width="8" height="6" rx="2"/><path d="M12 8v4m-7 4v-4h14v4"/><rect x="2" y="16" width="6" height="6" rx="2"/><rect x="16" y="16" width="6" height="6" rx="2"/></svg>
+          <span><strong>工作流</strong><small>自动拆分任务，分配给合适的模型</small></span>
+          <svg class="mode-check" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>
+        </button>
+        <button type="button" data-mode="goal" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></svg>
+          <span><strong>目标</strong><small>设定验收条件和轮次，自动推进</small></span>
+          <svg class="mode-check" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>
+        </button>
+      </div>
+    </dialog>
     <div id="model-sheet-backdrop" class="model-sheet-backdrop mobile-only" data-open="false" aria-hidden="true"></div>
     <section
       id="mobile-model-sheet"

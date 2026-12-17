@@ -2178,7 +2178,7 @@ function uploadSingleFile(file, onProgress, signal) {
       if (signal) signal.removeEventListener("abort", onAbortSignal);
     };
     if (signal) signal.addEventListener("abort", onAbortSignal, { once: true });
-    xhr.open("POST", "/zhimengyuan/api/uploads");
+    xhr.open("POST", appBase + "/api/uploads");
     xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
     xhr.setRequestHeader("X-File-Name", encodeURIComponent(file.name || "upload.bin"));
     xhr.timeout = 300000;
@@ -2677,7 +2677,7 @@ let sseConnected = false;
 function connectEventStream() {
   if (typeof EventSource === "undefined" || sseSource) return;
   try {
-    sseSource = new EventSource("/zhimengyuan/api/events");
+    sseSource = new EventSource(appBase + "/api/events");
     sseSource.addEventListener("connected", () => {
       sseConnected = true;
       clearTimeout(pollTimer);
@@ -2883,7 +2883,11 @@ function syncComposerPlaceholder() {
 
 function setComposerMode(mode) {
   state.composerMode = mode;
-  $("mobile-mode").value = mode;
+  for (const option of $("mode-sheet").querySelectorAll("[data-mode]")) {
+    const selected = option.dataset.mode === mode;
+    option.setAttribute("aria-pressed", String(selected));
+    if (selected) $("mode-current").textContent = { normal: "普通", workflow: "工作流", goal: "目标" }[mode];
+  }
   syncComposerPlaceholder();
   const normalBtn = $("mode-normal-btn");
   const workflowBtn = $("mode-workflow-btn");
@@ -3730,7 +3734,28 @@ function bindEvents() {
     renderProviderControls();
   });
 
-  $("mobile-mode").addEventListener("change", (e) => setComposerMode(e.target.value));
+  const modeSheet = $("mode-sheet");
+  const dismissMode = () => modeSheet.close();
+  const modeHead = modeSheet.querySelector("header");
+  $("mobile-mode").addEventListener("click", () => {
+    setComposerControlsOpen(false);
+    modeSheet.querySelector("[aria-pressed=true]").autofocus = true;
+    modeSheet.showModal();
+  });
+  modeHead.querySelector("button").addEventListener("click", dismissMode);
+  modeSheet.addEventListener("click", (event) => {
+    const option = event.target.closest("[data-mode]");
+    if (option) {
+      dismissMode();
+      setComposerMode(option.dataset.mode);
+    } else if (event.target === modeSheet && !("closedBy" in modeSheet)) {
+      const rect = modeSheet.getBoundingClientRect();
+      if (event.clientY < rect.top || event.clientX < rect.left || event.clientX > rect.right) dismissMode();
+    }
+  });
+  modeSheet.addEventListener("close", () => modeSheet.querySelector("[autofocus]")?.removeAttribute("autofocus"));
+  bindSheetSwipeDismiss(modeSheet, modeSheet, [modeHead], dismissMode, haptic);
+  mq.addEventListener("change", dismissMode);
   $("mode-normal-btn")?.addEventListener("click", () => setComposerMode("normal"));
   $("mode-workflow-btn")?.addEventListener("click", () => setComposerMode("workflow"));
   $("mode-goal-btn")?.addEventListener("click", () => setComposerMode("goal"));
@@ -4272,6 +4297,7 @@ bindSheetSwipeDismiss(
 initStudioDrawerSwipe(haptic);
 initAutoHideHeader();
 
+import { appBase } from "./js/deployment.js";
 import { initToday } from "./js/today.js";
 void init();
 
