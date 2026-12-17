@@ -27,12 +27,14 @@ test('a timeout blocks retry across restart and stale edits; paused and archived
  assert.throws(()=>update(d,{id:'t',action:'resume',rev:d.workday.rev},now,source));
  db.close();
 });
-test('stale source and disabled owner never become clear; no private keys',()=>{
- assert.equal(inspect(source,now).office.due,1);
- assert.equal(inspect(source,now+800000).office,null);
- assert.equal(inspect({...source,business:{...source.business,office:null}},now).office,null);
- assert.equal(inspect({},now).office,null);
- assert.ok(!JSON.stringify(overview(data(),source,now)).includes('never'));
+test('external business data cannot influence health, suggestions or tracking',()=>{
+ const clean={at:now,business:{at:now}};
+ const a=data(), b=data();
+ update(a,input,now,source);update(b,input,now,clean);
+ a.workday.jobs[0].alerts=["obsolete"];a.workday.jobs[0].stamp="obsolete";
+ assert.deepEqual(overview(a,source,now),overview(b,clean,now));
+ assert.deepEqual(inspect(source,now).nodes.find(n=>n.key==='business').services.map(x=>x.id),['commercial-hermes-control','zhimengyuanwebui-archive']);
+ assert.equal(inspect(source,now+800000).fresh,false);
 });
 test('manual checks only on demand, wait is read-only, managed drafts stop after archiving',()=>{
  const d=data();update(d,{...input,mode:'command'},now,source);
@@ -70,7 +72,7 @@ test('weekly research has a Shanghai Monday boundary, counterexamples, a single 
  assert.equal(overview(d,null,Date.UTC(2026,11,20,16)).week,'2026-12-21');
  const op=(i,choice="accept")=>({action:'decide',id:current.studies[i].id,choice,rev:d.workday?.rev||0,
    fingerprint:current.studies[i].fingerprint,note:"无独立请求，先不推断需求"});
- assert.throws(()=>update(d,op(0),now,null),/依据已变化/);
+ assert.throws(()=>update(d,{...op(0),fingerprint:"outdated"},now,null),/依据已变化/);
  const b=op(0);update(d,b,now,source);db.writeStore(d);db.close();
  db=createSqliteStore({file});d=db.readStore();
  assert.throws(()=>update(d,b,now,source));
@@ -101,18 +103,12 @@ test('delayed response needs a receipt before closing unknown; the same source i
  update(d,{...b,note:'已在原系统看见该笔回执'},now+2e6,source);
  assert.equal(d.workday.jobs[0].state,'closed');assert.equal(d.threads[0].turns.length,0);
 });
-test('a new sample cannot refresh failed or old mail; stale Remote watch does not declare an outage',()=>{
- const input=(state,at)=>({...source,business:{at:now,office:{...source.business.office,mailState:state,mailAt:at}},
+test('stale Remote watch does not declare an outage',()=>{
+ const input=()=>({...source,
    remote:{at:now,version:'2.24.0',watch:{at:now-301000,ok:true},services:{'zhimengyuan':true,'remote-local-watchdog.timer':true}}});
- const r=inspect(input('ok',now-120000),now);
- assert.equal(r.office.inbox,6);assert.equal(r.office.mailState,'ok');
+ const r=inspect(input(),now);
  assert.equal(r.nodes.find(n=>n.key==='remote').ok,null);
- for(const [state,at] of [['failed',now],['ok',now-41*60000],['ok',now+61000],['unknown',null]]){
-   const failed=inspect(input(state,at),now);
-   assert.equal(failed.office.inbox,null);assert.equal(failed.office.open,2);
-   assert.notEqual(failed.office.mailState,'ok');
- }
- const current=input('ok',now);current.remote.watch={at:now,ok:false};
+ const current=input();current.remote.watch={at:now,ok:false};
  assert.equal(inspect(current,now).nodes.find(n=>n.key==='remote').ok,false);
 });
 
@@ -251,17 +247,15 @@ test("Today hands off only after close and restores its existing contents and fo
   } finally { globalThis.document=previous; }
 });
 
-test("individual ERP receipts expire independently of portal health and never leak private fields",()=>{
+test("only validated monitor facts generate operational alerts",()=>{
  const src={...source,oa:{at:now,ok:true,code:'200'},erp:{at:now,crm:false,oa:true,bip:null,debug:'private-error'},
    monitor:{at:now,gateway:true,ownership:true,jobs:3,failed:1,pending:false,issues:2,raw:'private-error'}};
  const facts=inspect(src,now);
- assert.deepEqual(facts.erp,{at:now,crm:false,oa:true,bip:null});
  assert.equal(facts.monitor.failed,1);
  assert.ok(!JSON.stringify(facts).includes('private-error'));
  const d=data();update(d,input,now,src);
- assert.ok(d.workday.jobs[0].alerts.some(x=>x.includes("CRM")));
- assert.ok(d.workday.jobs[0].alerts.some(x=>x.includes("BIP")));
- assert.equal(inspect({...src,erp:{...src.erp,at:now-41*60000}},now).erp,null);
+ assert.ok(d.workday.jobs[0].alerts.includes("个人定时任务异常"));
+ assert.deepEqual(facts,inspect({at:now,business:{at:now},monitor:src.monitor},now));
  assert.equal(inspect({...src,monitor:{...src.monitor,failed:4}},now).monitor,null);
  assert.equal(inspect(src,now+780000).monitor,null);
 });
