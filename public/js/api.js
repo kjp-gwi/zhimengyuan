@@ -1,7 +1,9 @@
+import { appBase } from "./deployment.js";
+
 export const BOOTSTRAP_CACHE_KEY = "zhimengyuan_bootstrap_cache_v1";
 
 export async function api(url, opts = {}) {
-  const res = await fetch("/zhimengyuan" + url, {
+  const res = await fetch(appBase + url, {
     signal: AbortSignal.timeout(12000),
     headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
     ...opts,

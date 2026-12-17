@@ -1,4 +1,3 @@
-import { officeUrl } from "./deployment.js";
 import { getLocale, t } from "./i18n.js";
 // The workday panel creates drafts only. Sending remains in the ordinary composer.
 export function initToday({api,selectThread,threadId,insertDraft,closeMenu,openInsights,prepareOpen}){
@@ -57,21 +56,13 @@ export function initToday({api,selectThread,threadId,insertDraft,closeMenu,openI
     }
   }
   function showAll(){
-    const {stats,outcomes,focus,threads,jobs,facts}=data;
+    const {stats,outcomes,focus,threads,jobs}=data;
     const head=el("div",null,"wd-counts");
     const waiting=jobs.filter(j=>j.state==="waiting");
     for(const [n,s,go] of [[focus.length,"决策提示","now"],[stats.active,"执行中","now"],[waiting.length,"等外部","track"],[jobs.filter(j=>j.overdue).length,"到期跟踪","track"]]){
       const b=button(s,()=>{section=go;render()});b.prepend(el("strong",n));head.append(b);
     }
     root.append(head);
-    if(!facts.oa?.ok){
-      const code=facts.oa?.code;
-      const reason=code==="REDIRECT-UNVERIFIED"?"新请求发生跳转。请在个人云桌面核对登录状态。":
-        code==="AUTH-REQUIRED"?"请在个人云桌面完成本人认证。":"请检查登录状态和采集时间。";
-      const c=card("OA · 暂不能确认最新数据",reason+"旧页面不作为待办依据。",true);
-      const link=el("a","打开个人云桌面");link.href="/personal/desktop/";link.target="_blank";link.rel="noopener noreferrer";c.append(link);
-    }
-    showOffice(root);
     const alerts=jobs.filter(j=>j.state!=="closed"&&(j.alerts.length || j.overdue));
     for(const j of alerts)card(j.title,[...new Set([...(j.overdue?["已到最晚行动时间"]:[]),...j.alerts])].join(" · "),true,root,true).append(button("查看跟踪",()=>{section="track";render()}));
     if(data.operationalAlerts?.length){
@@ -99,7 +90,7 @@ export function initToday({api,selectThread,threadId,insertDraft,closeMenu,openI
     t.disabled=!!j;t.required=true;
     const mode=field(f,"select","mode","跟踪方式",j?.mode||"continuous",Object.entries(modes));
     const hint=el("p");f.append(hint);
-    mode.onchange=()=>{hint.textContent={command:"只在你点核对时检查。",continuous:"定时读取原任务进度，继续执行由原对话的目标功能控制。",proactive:"同步检查任务进度、系统异常、执事待回读和硬期限。",managed:"在主动检查基础上，需处理时自动备好核对草稿。不会提交、催办或代签。"}[mode.value];};
+    mode.onchange=()=>{hint.textContent={command:"只在你点核对时检查。",continuous:"定时读取原任务进度，继续执行由原对话的目标功能控制。",proactive:"同步检查任务进度、系统异常和硬期限。",managed:"在主动检查基础上，需处理时自动备好核对草稿。不会提交、催办或代签。"}[mode.value];};
     mode.onchange();
     const owner=field(f,"input","owner","责任人（仅个人备注）",j?.owner||"本人");owner.required=true;owner.maxLength=36;
     const next=field(f,"input","next","下一步要核对什么",j?.next||"");next.required=true;next.maxLength=180;
@@ -146,11 +137,11 @@ export function initToday({api,selectThread,threadId,insertDraft,closeMenu,openI
   }
   function showOps(){
     const f=data.facts;
-    root.append(el("p","每两分钟独立采集，收件失败不影响三机检查。采集时间 "+stamp(f.at)+"。超过十二分钟的节点标记为未知。"));
+    root.append(el("p","每两分钟独立采集。采集时间 "+stamp(f.at)+"。超过十二分钟的节点标记为未知。"));
     const h=f.hermes,a=f.audit;
     card("Hermes 编排器",h?"v"+h.version+" · 执行 "+h.live+" 项 · 优先分配保留额度 "+h.reserve+"%":"无近期回执",!h);
     card("全栈巡检 · "+flag(a?.ok),a?[stamp(a.at),"版本差异 "+a.drift+" 项",...a.failed].join(" · "):"暂无当日有效结果",!a?.ok||a?.drift);
-    const m=f.monitor,e=f.erp;
+    const m=f.monitor;
     const health=card("个人助手与自动恢复",stamp(m?.at),!m||!m.gateway||!m.ownership||m.failed||m.pending||m.issues);
     if(m){
       const list=el("ul");
@@ -161,40 +152,12 @@ export function initToday({api,selectThread,threadId,insertDraft,closeMenu,openI
       health.append(list);
       if(m.pending)health.append(el("p","执行器正在等待恢复核验"));
     }else health.append(el("p","暂无近期巡检回执"));
-    const sources=["crm","oa","bip"];
-    const sync=card("执事同步与读回",stamp(e?.at),sources.some(k=>!e?.[k]));
-    const list=el("ul");
-    for(const key of sources)list.append(el("li",key.toUpperCase()+" · "+flag(e?.[key])));
-    sync.append(list,el("p","每半小时同步。超过四十分钟或缺少回执时，请先核对原单，勿重复提交。"));
     for(const n of f.nodes){
-      const c=card(n.name+" · "+flag(n.ok),["WebUI "+(n.version||"未知"),n.zhishi?"执事 "+n.zhishi:"",stamp(n.at)].filter(Boolean).join(" · "),!n.ok||!n.backup);
+      const c=card(n.name+" · "+flag(n.ok),["WebUI "+(n.version||"未知"),stamp(n.at)].filter(Boolean).join(" · "),!n.ok||!n.backup);
       c.append(el("p","最近快照 "+stamp(n.backupAt)+" · "+flag(n.backup)));
       const details=el("details");details.append(el("summary","服务与版本"));
       for(const s of n.services)details.append(el("p",s.id+" · "+flag(s.ok)));
       details.append(el("p","服务端摘要 "+(n.build||"未知")));c.append(details);
-    }
-  }
-  function showOffice(parent){
-    const f=data.facts,o=f.office;
-    if(!o){card("执事 · 未取得本人事项","暂无有效汇总。请从原站核对，勿按零项处理。",true,parent);return;}
-    const at=f.nodes.find(n=>n.key==="business").at;
-    const trouble=!["ok","off"].includes(o.mailState);
-    const c=card("执事 · 本人事项","未结 "+o.open+" 项，其中行动时间已到 "+o.due+" 项。待回读 "+o.unknown+" 项。",o.unknown>0||!o.checked||trouble,parent);
-    const mail={off:"未采集收件信息。",ok:"收件待判断 "+o.inbox+" 条。",failed:"收件同步失败，旧数量已隐藏。",stale:"收件已超过 40 分钟未完整同步，旧数量已隐藏。",unknown:"尚未取得完整收件回执。"};
-    c.append(el("p",mail[o.mailState]+(o.mailState==="off"?"":"上次完整同步 "+stamp(o.mailAt)+"。")));
-    c.append(el("p",stamp(at)+" · "+(o.checked?"个人 Hermes 已用匿名数量试排":"本地子进程未完成试排")+"。原件与办理状态以执事为准。"));
-    if (officeUrl) {
-      const link = el("a","去执事核对");
-      link.href = officeUrl;
-      link.target = "_blank";
-      link.rel = "noreferrer noopener";
-      c.append(link);
-    }
-    for(const [n,title,step] of [[o.unknown,"回读","先按原业务编号查受理回执。结果未知时保留待核，绝不重发。"],[o.due,"到时事项","逐项确认最晚行动时间和负责人，列出还缺的证据。"],[o.inbox,"收件","仅分类最近三条，区分真人请求、通知与已处理事项。"],[!o.due&&o.open,"未结事项","列出下一次行动和依赖，避免无效催办。"]]){
-      if(n)c.append(button(title+"草稿",()=>{
-        if(Date.now()-at>720000 || (title==="收件"&&Date.now()-o.mailAt>2400000)){msg.textContent="执事数据可能过期，请先刷新。";return;}
-        append("请只读核对执事本人范围的"+title+"。"+step+"只使用当前已获授权的来源，缺少原件时只列核对清单，不提交、不发消息、不改变业务状态。");
-      }));
     }
   }
   const choiceName={accept:"采纳",reject:"否决",withdraw:"撤销决定"};
