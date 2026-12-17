@@ -214,6 +214,7 @@ export const messages = {
   "消息未能送达，已解除发送锁定，可直接重试": "The message could not be delivered. The sending lock has been released. You can try again directly.",
   "连接中断，正在重新核对任务；不要重复发送。": "The connection was interrupted and the task is being rechecked; do not send again.",
   "请查看上传的附件": "Please view the uploaded attachment",
+  "已排队 · 第 {position} 条": "Queued · No. {position}",
   "已追加到任务队列（第": "Appended to task queue (No.",
   "条），当前任务完成后自动执行": "), automatically executed after the current task is completed",
   "未提交：": "Not submitted:",
