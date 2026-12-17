@@ -383,48 +383,20 @@ body {
   border-color: rgba(34, 197, 94, 0.45) !important;
 }
 @media (min-width: 861px) {
-  .msg-card .msg-footer {
-    flex-wrap: wrap;
-    gap: 6px 12px;
-    color: var(--text);
-    font-size: 13px;
-    font-weight: 500;
+  .msg-footer .msg-act-btn,
+  .msg-footer .msg-time {
+    font-weight: 700;
   }
-  .msg-time { white-space: nowrap; }
+}
+
+@media (hover: hover) and (pointer: fine) {
   .msg-card .msg-actions {
-    flex-wrap: wrap;
-    gap: 6px;
+    opacity: 0.32;
+    transition: opacity 0.15s ease;
+  }
+  .msg-card:hover .msg-actions,
+  .msg-card:focus-within .msg-actions {
     opacity: 1;
-  }
-  .msg-footer .msg-actions .msg-act-btn {
-    min-height: 28px;
-    padding: 3px 9px;
-    font: inherit;
-    font-weight: 600;
-    color: var(--text);
-    background: var(--bg-hover);
-    border-color: var(--border-strong);
-    border-radius: 7px;
-  }
-  .msg-footer .msg-actions .msg-act-btn:is(:hover, :focus-visible) {
-    color: var(--text);
-    background: var(--accent-soft);
-    border-color: var(--accent);
-  }
-  .msg-footer .msg-act-btn:focus-visible {
-    outline: 2px solid var(--text);
-    outline-offset: 2px;
-  }
-  :root[data-theme="light"] .msg-act-btn.copied { color: #166534 !important; }
-  /* A translucent message card can sit over either bright or dark wallpaper. */
-  body.has-wallpaper .msg-footer {
-    width: fit-content;
-    max-width: 100%;
-    margin-inline-start: auto;
-    padding: 5px 10px 5px 6px;
-    background: var(--bg-elev);
-    border: 1px solid var(--border);
-    border-radius: 10px;
   }
 }
 
