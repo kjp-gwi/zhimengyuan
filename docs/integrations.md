@@ -15,9 +15,9 @@ Workbench accepts Bearer-authenticated POST requests to /api/rpc with JSON field
 
 ### Processing speed
 
-On desktop, choose a speed beside reasoning effort. On mobile, open the model picker. Auto follows the native session defaults. Standard requests normal processing and Fast requests priority, which may cost more. A Fast label records the request only. Availability and delivered speed depend on the account and upstream service. Switching models or starting a new conversation resets the selection. Queued messages keep their individual settings. Steering an active turn does not change its speed.
+On desktop, choose a speed beside reasoning effort. On mobile, open the model picker. The two choices are Standard for normal processing and Fast to request priority, which may cost more. A Fast label records the request only. Availability and delivered speed depend on the account and upstream service. Switching models or starting a new conversation resets the selection to Standard. Queued messages keep their individual settings. Steering an active turn does not change its speed.
 
-The Codex and Claude adapters must advertise `{"serviceTiers":[{"id":"priority"}]}` per eligible model and accept `serviceTier` on `turn/start` or `agent/turn/start`. The values are `priority` for Fast, `default` for Standard and `null` to clear an earlier override. A Claude bridge must honor this via per-process fast mode settings and check usage credits before advertising support. Antigravity effort remains independent.
+The Codex and Claude adapters must advertise `{"serviceTiers":[{"id":"priority"}]}` per eligible model and accept `serviceTier` on `turn/start` or `agent/turn/start`. The values are `priority` for Fast, `default` for Standard and `null` for older clients that clear an earlier override. A Claude bridge must honor this via per-process fast mode settings and check usage credits before advertising support. Antigravity effort remains independent.
 
 Hermes endpoints are defined in integrations/hermes-client.mjs. Workflow operations, remote review, scheduled dashboards and quota cards depend on compatible services. Some controls remain visible when disconnected. The rollback queue requires a separately managed release process. This distribution includes no production deployment or remote repair scripts.
 
