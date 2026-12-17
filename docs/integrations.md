@@ -13,6 +13,12 @@ Set values in the local .env file and restart. Only configure trusted services. 
 
 Workbench accepts Bearer-authenticated POST requests to /api/rpc with JSON fields id, method and params, returning a JSON envelope such as `{"type":"rpc/result","result":{"data":[{"id":"example","isDefault":true}]}}` for a model list. A missing type or empty catalog prevents new model sessions. The client calls model/list, thread/start, turn/start, thread/read and optionally turn/steer or turn/interrupt. Claude and Antigravity use an agent/ prefix. See integrations/workbench-client.mjs and the runnable mock in scripts/integration.test.mjs. A generic chat completion URL will not implement this contract.
 
+### Processing speed
+
+On desktop, choose a speed beside reasoning effort. On mobile, open the model picker. Auto follows the native session defaults. Standard requests normal processing and Fast requests priority, which may cost more. A Fast label records the request only. Availability and delivered speed depend on the account and upstream service. Switching models or starting a new conversation resets the selection. Queued messages keep their individual settings. Steering an active turn does not change its speed.
+
+The Codex and Claude adapters must advertise `{"serviceTiers":[{"id":"priority"}]}` per eligible model and accept `serviceTier` on `turn/start` or `agent/turn/start`. The values are `priority` for Fast, `default` for Standard and `null` to clear an earlier override. A Claude bridge must honor this via per-process fast mode settings and check usage credits before advertising support. Antigravity effort remains independent.
+
 Hermes endpoints are defined in integrations/hermes-client.mjs. Workflow operations, remote review, scheduled dashboards and quota cards depend on compatible services. Some controls remain visible when disconnected. The rollback queue requires a separately managed release process. This distribution includes no production deployment or remote repair scripts.
 
 Review is opt-in. The example worker runs office.py locally. Its independent review step uses a preconfigured SSH host alias review-host and the Claude CLI without tools. Only predefined categories and counts are sent. Review the worker and configure your own account and host before enabling it. Never commit SSH configuration, private data or credentials.
