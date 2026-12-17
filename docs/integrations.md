@@ -15,6 +15,10 @@ Workbench accepts Bearer-authenticated POST requests to /api/rpc with JSON field
 
 ### Steering queued messages
 
+删除后，输入框只显示仍在排队的任务。要找回误删的内容，在原对话打开「快速跳转」→「恢复排队任务」，搜索并确认恢复。对话空闲时，普通任务会立即执行。待核对的引导仍会暂停。
+
+To recover a deleted item, open Quick jump → Restore queued task in the original conversation. Select the item and confirm. Restoring to an idle conversation can start execution immediately. Unverified steering stays on hold.
+
 Steer targets the current turn. A matching turn ID or an explicit steering acknowledgement confirms live delivery. An executor that returns `queued: true` owns the follow-up. When live steering is unavailable or explicitly rejected, the message stays first in the local queue. The browser checks conversation history after a lost response without repeating the submission.
 
 When the executor outcome is unknown the local queue holds that item, including after a restart. Check the conversation before removing an already received item or editing and sending it again. Removing a held item allows subsequent queued work to continue.
