@@ -385,25 +385,25 @@ body {
 @media (min-width: 861px) {
   .msg-card .msg-footer {
     flex-wrap: wrap;
-    gap: 8px 16px;
+    gap: 6px 12px;
     color: var(--text);
-    font-size: var(--fs-body, 15px);
+    font-size: 13px;
     font-weight: 500;
   }
   .msg-time { white-space: nowrap; }
   .msg-card .msg-actions {
     flex-wrap: wrap;
-    gap: 8px;
+    gap: 6px;
     opacity: 1;
   }
   .msg-footer .msg-actions .msg-act-btn {
-    min-height: 36px;
-    padding: 5px 12px;
+    min-height: 28px;
+    padding: 3px 9px;
     font: inherit;
     font-weight: 600;
     color: var(--text);
     background: var(--bg-hover);
-    border-color: color-mix(in srgb, currentColor 36%, transparent);
+    border-color: var(--border-strong);
     border-radius: 7px;
   }
   .msg-footer .msg-actions .msg-act-btn:is(:hover, :focus-visible) {
@@ -426,10 +426,6 @@ body {
     border: 1px solid var(--border);
     border-radius: 10px;
   }
-}
-
-@media (min-width: 861px) and (pointer: coarse) {
-  .msg-footer .msg-actions .msg-act-btn { min-height: 44px; min-width: 44px; }
 }
 
 /* ── v2.8.35: Claude App-inspired Mobile Ergonomics (Compact Actions, Viewport Fit) ── */
