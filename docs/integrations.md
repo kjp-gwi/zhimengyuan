@@ -13,6 +13,12 @@ Set values in the local .env file and restart. Only configure trusted services. 
 
 Workbench accepts Bearer-authenticated POST requests to /api/rpc with JSON fields id, method and params, returning a JSON envelope such as `{"type":"rpc/result","result":{"data":[{"id":"example","isDefault":true}]}}` for a model list. A missing type or empty catalog prevents new model sessions. The client calls model/list, thread/start, turn/start, thread/read and optionally turn/steer or turn/interrupt. Claude and Antigravity use an agent/ prefix. See integrations/workbench-client.mjs and the runnable mock in scripts/integration.test.mjs. A generic chat completion URL will not implement this contract.
 
+### Steering queued messages
+
+Steer targets the current turn. A matching turn ID or an explicit steering acknowledgement confirms live delivery. An executor that returns `queued: true` owns the follow-up. When live steering is unavailable or explicitly rejected, the message stays first in the local queue. The browser checks conversation history after a lost response without repeating the submission.
+
+When the executor outcome is unknown the local queue holds that item, including after a restart. Check the conversation before removing an already received item or editing and sending it again. Removing a held item allows subsequent queued work to continue.
+
 ### Processing speed
 
 On desktop, choose a speed beside reasoning effort. On mobile, open the model picker. The two choices are Standard for normal processing and Fast to request priority, which may cost more. A Fast label records the request only. Availability and delivered speed depend on the account and upstream service. Switching models or starting a new conversation resets the selection to Standard. Queued messages keep their individual settings. Steering an active turn does not change its speed.
