@@ -2331,6 +2331,7 @@ function saveCurrentDraft() {
   draftsByThread.set(currentDraftKey(), el.value);
 }
 function restoreCurrentDraft() {
+  hideSuggestBanner();
   const el = $("composer-input");
   if (!el) return;
   el.value = draftsByThread.get(currentDraftKey()) || "";
@@ -2848,6 +2849,7 @@ async function sendMessage() {
     });
     replaceThread(result.thread);pendingSubmission=null;
     input.value='';
+    hideSuggestBanner();
     draftsByThread.delete(draftKey);
     draftsByThread.delete(currentDraftKey());
     attachmentsByThread.delete(draftKey);
@@ -2927,6 +2929,7 @@ function syncComposerPlaceholder() {
 }
 
 function setComposerMode(mode) {
+  hideSuggestBanner();
   state.composerMode = mode;
   for (const option of $("mode-sheet").querySelectorAll("[data-mode]")) {
     const selected = option.dataset.mode === mode;
@@ -4805,62 +4808,38 @@ initPowerInteractions({
 })();
 
 
+function hideSuggestBanner() {
+  document.getElementById("workflow-suggest-banner")?.remove();
+}
+
 // Tier 2: Proactive workflow suggestion for complex multi-step prompts (calls POST /api/workflows/suggest)
 (() => {
   let suggestTimer = null;
   let suggestSeq = 0;
-  let lastSuggestedText = "";
   let dismissedText = "";
-
-  function ensureSuggestBanner() {
-    let el = document.getElementById("workflow-suggest-banner");
-    if (el) return el;
-    const composer = document.getElementById("composer-input");
-    if (!composer || !composer.parentElement) return null;
-    el = document.createElement("div");
-    el.id = "workflow-suggest-banner";
-    el.hidden = true;
-    el.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;margin-bottom:6px;border-radius:8px;background:rgba(59,130,246,0.12);border:1px solid rgba(59,130,246,0.3);font-size:12px;";
-    composer.parentElement.insertBefore(el, composer);
-    return el;
-  }
-
-  function hideSuggestBanner() {
-    const el = document.getElementById("workflow-suggest-banner");
-    if (el) {
-      el.hidden = true;
-      el.style.display = "none";
-    }
-  }
+  let dismissedKey = "";
 
   document.addEventListener("input", (ev) => {
     if (ev.target?.id !== "composer-input") return;
-    const text = String(ev.target.value || "").trim();
-    if (suggestTimer) clearTimeout(suggestTimer);
-    if (text.length < 80 || state?.composerMode === "workflow" || text === dismissedText) {
-      hideSuggestBanner();
-      return;
-    }
-    if (text === lastSuggestedText) return;
+    const text = ev.target.value.trim();
+    const key = currentDraftKey();
+    const mode = state.composerMode;
+    clearTimeout(suggestTimer);
     const reqSeq = ++suggestSeq;
+    hideSuggestBanner();
+    if (text.length < 80 || mode === "workflow" ||
+        (key === dismissedKey && text === dismissedText)) return;
     suggestTimer = setTimeout(async () => {
       try {
         const res = await api("/api/workflows/suggest", {
           method: "POST",
           body: JSON.stringify({ task: text }),
         });
-        if (reqSeq !== suggestSeq) return;
-        if (!res?.suggest) {
-          hideSuggestBanner();
-          return;
-        }
-        lastSuggestedText = text;
-        const banner = ensureSuggestBanner();
-        if (!banner) return;
+        if (!res?.suggest || reqSeq !== suggestSeq || key !== currentDraftKey() ||
+            state.composerMode !== mode || ev.target.value.trim() !== text) return;
+        const banner = document.createElement("div");
+        banner.id = "workflow-suggest-banner";
         const steps = Array.isArray(res.steps) ? res.steps.length : 0;
-        banner.hidden = false;
-        banner.style.display = "flex";
-        banner.innerHTML = "";
         const msg = document.createElement("span");
         msg.textContent = steps
           ? `检测到复杂多步任务（建议拆为 ${steps} 步），推荐使用 Hermes 工作流执行`
@@ -4896,10 +4875,16 @@ initPowerInteractions({
         btnDismiss.style.cssText = "padding:2px 8px;border-radius:6px;border:1px solid rgba(148,163,184,0.4);background:transparent;color:inherit;cursor:pointer;font-size:12px;";
         btnDismiss.addEventListener("click", () => {
           dismissedText = text;
+          dismissedKey = key;
           hideSuggestBanner();
+          autoResizeComposer();
+          updateRunStatus();
         });
         actions.append(btnUse, btnDismiss);
         banner.append(msg, actions);
+        const context = $("composer-context");
+        context.prepend(banner);
+        context.scrollTop = 0;
       } catch {
         // Silent fail-open: never block normal typing
       }
