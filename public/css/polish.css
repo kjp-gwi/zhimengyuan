@@ -530,6 +530,41 @@ body.has-wallpaper .main-pane::before {
   border-bottom: none !important;
   padding-bottom: calc(6px + var(--safe-bottom)) !important;
 }
+/* Keep the input and send controls outside the scrollable queue and suggestions. */
+.composer-card {
+  max-height: min(360px, var(--app-height));
+}
+.composer-context {
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.composer-context:not(:has(> :not(.hidden, [hidden]))) {
+  display: none;
+}
+.composer-context > *, .composer-entry, .composer-footer {
+  flex-shrink: 0;
+}
+.workflow-preview, .handoff-hint {
+  overflow-y: auto;
+}
+#workflow-suggest-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  border: 1px solid var(--border);
+  font-size: 12px;
+}
+#workflow-suggest-banner > span:first-child {
+  flex: 1 1 200px;
+}
 .composer-entry { display: contents; }
 .composer-mode-row {
   display: flex;
