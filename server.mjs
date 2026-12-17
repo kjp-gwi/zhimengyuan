@@ -326,6 +326,7 @@ function launchThreadTurn(thread, item) {
     if (cur.liveRun?.status === "interrupted") return;
     if (cur.liveRun?.clientRequestId && cur.liveRun.clientRequestId !== requestId) return;
     thread.queuedTurns = cur.queuedTurns || [];
+    thread.deletedQueuedTurns = cur.deletedQueuedTurns || [];
     thread.goal = cur.goal ?? thread.goal;
     carryConsultation(cur, thread);
     // A user may confirm/reject a delivery while this run is in flight; never overwrite that review.
@@ -611,8 +612,20 @@ function resumeWorkflows() {
     }
   }
 }
+const steering = new Set();
+
+// Give existing entries stable positions even when several are removed and restored out of order.
+function numberQueue(thread) {
+  let last = 0;
+  for (const item of thread.deletedQueuedTurns || []) last = Math.max(last, item.queueOrder);
+  for (const item of thread.queuedTurns) {
+    item.queueOrder ??= last + 1;
+    last = Math.max(last, item.queueOrder);
+  }
+}
+
 function drainQueuedTurn(threadId) {
-  if (jobs.has(threadId)) return;
+  if (jobs.has(threadId) || steering.has(threadId)) return;
   const latest = readStore().threads.find(t => t.id === threadId);
   if (!latest || !Array.isArray(latest.queuedTurns) || latest.queuedTurns.length === 0) return;
   if (latest.liveRun && !terminal(latest.liveRun.status)) return;
@@ -850,6 +863,9 @@ function summarizeThread(thread) {
     ...(workflow ? { workflow } : {}),
     ...(liveRun ? { liveRun } : {}),
     ...(queuedTurns ? { queuedTurns } : {}),
+    ...(thread.deletedQueuedTurns?.length ? { deletedQueuedTurns: thread.deletedQueuedTurns.map(q => ({
+      id: q.id, content: String(q.content || "").slice(0, 160),
+    })) } : {}),
     turnCount: turns.length,
     lastTurnAt,
     lastAssistantAt,
@@ -1670,30 +1686,36 @@ export function createServer({workdaySource, guard}={}) {
       const queueSteerMatch = pathname.match(/^\/api\/threads\/([^/]+)\/queue\/([^/]+)\/steer$/);
       if (queueSteerMatch && req.method === "POST") {
         const [, threadId, queueId] = queueSteerMatch;
-        const store = readStore();
-        const thread = store.threads.find((t) => t.id === threadId);
-        if (!thread) return sendJson(res, 404, { error: "Thread not found" });
-        const idx = (thread.queuedTurns || []).findIndex((q) => q.id === queueId);
-        if (idx < 0) return sendJson(res, 404, { error: "Queued turn not found" });
-        const item = thread.queuedTurns[idx];
+        const initial = readStore().threads.find(t => t.id === threadId);
+        const item = initial?.queuedTurns?.find(q => q.id === queueId);
+        if (!item) return sendJson(res, 404, { error: "Queued turn not found" });
+        if (steering.has(threadId)) return sendJson(res, 409, { error: "正在引导，请稍后再试" });
+        steering.add(threadId);
+        let prioritized = false;
         try {
-          await steerTurn(thread, buildQuotePrompt(thread, item.quotedTurn) + item.content);
-        } catch (err) {
-          // Graceful fallback (Paseo/Claude Code style): promote to front of queue instead of hard error
-          if (idx > 0) {
-            thread.queuedTurns.splice(idx, 1);
-            thread.queuedTurns.unshift(item);
-            thread.updatedAt = new Date().toISOString();
-            writeStore(store, { type: "thread.updated", payload: { thread } });
-          }
-          return sendJson(res, 200, {
-            ok: true,
-            prioritized: true,
-            thread,
-            message: `当前执行器暂不支持运行中实时注入，已自动置顶为下一条优先执行`,
-          });
+          await steerTurn(initial, buildQuotePrompt(initial, item.quotedTurn) + item.content);
+        } catch {
+          prioritized = true;
+        } finally {
+          steering.delete(threadId);
+          setImmediate(() => drainQueuedTurn(threadId));
         }
-        thread.queuedTurns.splice(idx, 1);
+        // The live run and other submissions can change while the provider responds.
+        const thread = readStore().threads.find(t => t.id === threadId);
+        const idx = thread?.queuedTurns?.findIndex(q => q.id === queueId) ?? -1;
+        if (idx < 0) return sendJson(res, 404, { error: "Queued turn not found" });
+        const [current] = thread.queuedTurns.splice(idx, 1);
+        if (prioritized) {
+          if (idx > 0) {
+            numberQueue(thread);
+            current.queueOrder = thread.queuedTurns[0].queueOrder - 1;
+            thread.queuedTurns.unshift(current);
+            thread.updatedAt = new Date().toISOString();
+            saveThread(thread);
+          }
+          return sendJson(res, 200, { ok: true, prioritized, thread,
+            message: "当前执行器暂不支持运行中实时注入，已自动置顶为下一条优先执行" });
+        }
         const now = new Date().toISOString();
         const userTurn = {
           id: `turn-${crypto.randomBytes(4).toString("hex")}`,
@@ -1717,19 +1739,37 @@ export function createServer({workdaySource, guard}={}) {
         return sendJson(res, 200, { thread, userTurn, steered: true, inFlight: true });
       }
 
-      const queueDelMatch = pathname.match(/^\/api\/threads\/([^/]+)\/queue\/([^/]+)$/);
-      if (queueDelMatch && req.method === "DELETE") {
-        const [, threadId, queueId] = queueDelMatch;
-        const store = readStore();
-        const thread = store.threads.find((t) => t.id === threadId);
+      const queueMatch = pathname.match(/^\/api\/threads\/([^/]+)\/queue\/([^/]+)(?:\/(restore|edit))?$/);
+      if (queueMatch && req.method === (queueMatch[3] ? "POST" : "DELETE")) {
+        const [, threadId, queueId, action = "delete"] = queueMatch;
+        const thread = readStore().threads.find(t => t.id === threadId);
         if (!thread) return sendJson(res, 404, { error: "Thread not found" });
-        const before = (thread.queuedTurns || []).length;
-        thread.queuedTurns = (thread.queuedTurns || []).filter((q) => q.id !== queueId);
-        if (thread.queuedTurns.length !== before) {
-          thread.updatedAt = new Date().toISOString();
-          saveThread(thread);
+        if (steering.has(threadId)) return sendJson(res, 409, { error: "正在引导，请稍后再试" });
+        const restore = action === "restore";
+        const source = restore ? thread.deletedQueuedTurns : thread.queuedTurns;
+        const idx = source?.findIndex(q => q.id === queueId) ?? -1;
+        if (idx < 0) return sendJson(res, 404, { error: "任务状态已变化，请刷新后重试" });
+        const item = source[idx];
+        if (restore) {
+          if (thread.archived) return sendJson(res, 409, { error: "请先取消归档" });
+          const queue = thread.queuedTurns ||= [];
+          const same = q => item.clientRequestId && q.clientRequestId === item.clientRequestId;
+          if (queue.some(same) || thread.turns.some(same)) return sendJson(res, 409, { error: "任务已提交" });
+          numberQueue(thread);
+          const pos = queue.findIndex(q => q.queueOrder > item.queueOrder);
+          queue.splice(pos < 0 ? queue.length : pos, 0, item);
+        } else if (action === "delete") {
+          numberQueue(thread);
+          (thread.deletedQueuedTurns ||= []).unshift(item);
         }
-        return sendJson(res, 200, { thread, removed: before !== thread.queuedTurns.length });
+        source.splice(idx, 1);
+        thread.updatedAt = new Date().toISOString();
+        saveThread(thread);
+        if (restore) {
+          drainQueuedTurn(threadId);
+          return sendJson(res, 200, { thread: readStore().threads.find(t => t.id === threadId), restored: true });
+        }
+        return sendJson(res, 200, { thread, removed: true, ...(action === "edit" ? { item } : {}) });
       }
 
       const resumeMatch = pathname.match(/^\/api\/threads\/([^/]+)\/resume$/);
@@ -1822,19 +1862,24 @@ export function createServer({workdaySource, guard}={}) {
 
         const requestId=String(body.clientRequestId||crypto.randomUUID());
         if(requestId.length>128)return sendJson(res,400,{error:'请求编号无效'});
-        const prior=thread.turns.find(t=>t.role==='user' && t.clientRequestId===requestId);
-        if(prior) {
-          if(prior.content!==content || prior.provider!==(body.provider||prior.provider) || prior.model!==(body.model||prior.model)) return sendJson(res,409,{error:'请求编号已用于其他内容'});
-          return sendJson(res,202,{thread,userTurn:prior,accepted:true,replayed:true});
-        }
-        const existingQueued = thread.queuedTurns?.find(q => q.clientRequestId === requestId);
-        if (existingQueued) {
-          if (existingQueued.content !== content || existingQueued.provider !== (body.provider || existingQueued.provider)
-              || existingQueued.model !== (body.model || existingQueued.model)) {
-            return sendJson(res, 409, { error: "请求编号已用于其他内容" });
+        function handleReplay(current) {
+          if (current.deletedQueuedTurns?.some(q => q.clientRequestId === requestId)) {
+            sendJson(res, 409, { error: "任务已删除，请从已删除列表恢复" });
+            return true;
           }
-          return sendJson(res, 202, { thread, queued: true, queueLength: thread.queuedTurns.length, accepted: true, replayed: true });
+          const prior = current.turns.find(t => t.role === "user" && t.clientRequestId === requestId);
+          const existing = prior || current.queuedTurns?.find(q => q.clientRequestId === requestId);
+          if (!existing) return false;
+          if (existing.content !== content || existing.provider !== (body.provider || existing.provider)
+              || existing.model !== (body.model || existing.model)) {
+            sendJson(res, 409, { error: "请求编号已用于其他内容" });
+          } else {
+            const receipt = prior ? { userTurn: prior } : { queued: true, queueLength: current.queuedTurns.length };
+            sendJson(res, 202, { thread: current, ...receipt, accepted: true, replayed: true });
+          }
+          return true;
         }
+        if (handleReplay(thread)) return;
         const nextProvider = body.provider || thread.activeProvider || "agy";
         if (!["agy", "claude", "codex"].includes(nextProvider)) {
           return sendJson(res, 400, { error: "未知执行器" });
@@ -1856,6 +1901,7 @@ export function createServer({workdaySource, guard}={}) {
         if (!freshThread) {
           return sendJson(res, 404, { error: "Thread not found" });
         }
+        if (handleReplay(freshThread)) return;
         let isBusy = Boolean(freshThread.liveRun && !['completed','failed','interrupted'].includes(freshThread.liveRun.status));
         if (isBusy && freshThread.liveRun.status === 'unknown' && !jobs.has(freshThread.id)) {
           resetStaleSessionHandle(freshThread);
