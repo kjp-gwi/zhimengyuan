@@ -449,12 +449,17 @@
               <div id="handoff-hint" class="handoff-hint"></div>
 
               <div class="composer-footer">
-                <!-- Desktop inline Provider/Model/Effort Selectors (hidden on mobile where #mobile-model-sheet is used) -->
+                <!-- Desktop inline model controls (hidden on mobile where #mobile-model-sheet is used) -->
                 <div id="composer-controls-panel" class="composer-controls-panel">
                   <div class="composer-controls">
                     <select id="provider-select" class="compact-select" aria-label="选择 Agent"></select>
                     <select id="model-select" class="compact-select" aria-label="选择模型"></select>
                     <select id="effort-select" class="compact-select" aria-label="选择思考强度" data-tooltip="思考强度"></select>
+                    <select id="speed-select" name="serviceTier" class="compact-select hidden" aria-label="处理速度" aria-describedby="speed-hint">
+                      <option value="">速度: 默认</option>
+                      <option value="default">速度: 标准</option>
+                      <option value="priority">速度: 快速</option>
+                    </select>
                   </div>
                 </div>
 
@@ -465,7 +470,7 @@
                     class="model-chip-toggle mobile-only"
                     aria-expanded="false"
                     aria-controls="mobile-model-sheet"
-                    data-tooltip="切换 Agent、模型与思考强度"
+                    aria-haspopup="dialog"
                   >
                     <span id="composer-chip-dot" class="provider-dot agy"></span>
                     <span id="composer-chip-label" class="composer-chip-label">Antigravity · Gemini 4 Neon</span>
@@ -508,11 +513,12 @@
     <div id="model-sheet-backdrop" class="model-sheet-backdrop mobile-only" data-open="false" aria-hidden="true"></div>
     <section
       id="mobile-model-sheet"
+      tabindex="-1"
       class="mobile-model-sheet mobile-only"
       data-open="false"
       role="dialog"
       aria-modal="true"
-      aria-label="模型与思考强度设置"
+      aria-label="模型设置"
       aria-hidden="true"
     >
       <div id="model-sheet-handle" class="model-sheet-handle-wrap" aria-hidden="true">
@@ -520,7 +526,7 @@
       </div>
       <div class="composer-controls-sheet-head">
         <div class="model-sheet-head-info">
-          <span class="composer-controls-sheet-title">模型与思考强度</span>
+          <span class="composer-controls-sheet-title">模型设置</span>
           <span id="model-sheet-subtitle" class="model-sheet-subtitle">Antigravity · Gemini 4 Neon</span>
         </div>
         <button
@@ -530,7 +536,7 @@
           aria-label="收起模型设置"
         >完成</button>
       </div>
-      <div id="mobile-model-picker" class="mobile-model-picker" role="region" aria-label="移动端模型与思考强度选择器">
+      <div id="mobile-model-picker" class="mobile-model-picker" role="region" aria-label="移动端模型设置">
         <div id="sheet-provider-tabs" class="sheet-provider-tabs" role="tablist" aria-label="选择 Agent"></div>
         <div class="sheet-section-head">
           <span class="sheet-section-label">选择模型</span>
@@ -543,6 +549,17 @@
             <span id="sheet-effort-hint" class="sheet-section-meta"></span>
           </div>
           <div id="sheet-effort-pills" class="sheet-effort-pills" role="radiogroup" aria-label="选择思考强度"></div>
+        </div>
+        <div id="sheet-speed-section" class="sheet-effort-section hidden">
+          <div class="sheet-section-head">
+            <span class="sheet-section-label" id="speed-label">处理速度</span>
+            <span class="sheet-section-meta" id="speed-hint"></span>
+          </div>
+          <div class="sheet-effort-pills" role="radiogroup" aria-labelledby="speed-label" aria-describedby="speed-hint">
+            <label class="sheet-effort-pill"><input type="radio" name="sheet-speed" value=""><span>默认</span></label>
+            <label class="sheet-effort-pill"><input type="radio" name="sheet-speed" value="default"><span>标准</span></label>
+            <label class="sheet-effort-pill"><input type="radio" name="sheet-speed" value="priority"><span>快速</span></label>
+          </div>
         </div>
       </div>
     </section>

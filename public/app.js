@@ -101,6 +101,7 @@ const state = {
   selectedProvider: "agy",
   selectedModel: "gemini-3.1-pro",
   selectedEffort: null,
+  selectedServiceTier: null,
   threadQuery: "",
   threadContentMatches: new Map(),
   threadSearchTimer: null,
@@ -978,6 +979,43 @@ function providerStatusLabel(provider) {
   return `${provider.badge} · ${time} 后重查`;
 }
 
+function renderSpeedControls(detail) {
+  const enabled = detail?.serviceTiers?.includes("priority");
+  const unavailable = !enabled && state.selectedProvider === "claude" &&
+    ["opus", "claude-opus-5-5", "claude-fable-5-2"].includes(detail?.id);
+  const select = $("speed-select");
+  select.classList.toggle("hidden", !enabled && !unavailable);
+  $("sheet-speed-section").classList.toggle("hidden", !enabled && !unavailable);
+  if (!detail?.serviceTiers?.includes(state.selectedServiceTier)) state.selectedServiceTier = null;
+  if (!enabled && !unavailable) return;
+  const hint = unavailable ? "快速需执行器支持及额外用量额度"
+    : detail.defaultServiceTier === "priority" ? "默认请求快速，可能额外计费" : "快速可能额外计费，也可能按标准处理";
+  $("speed-hint").textContent = hint;
+  select.dataset.tooltip = hint;
+  select.options[1].hidden = unavailable;
+  select.options[1].disabled = unavailable;
+  select.options[2].disabled = unavailable;
+  select.options[2].textContent = unavailable ? "快速不可用 · 需额外用量额度" : "速度: 快速";
+  select.value = state.selectedServiceTier ?? "";
+  for (const radio of document.querySelectorAll('input[name="sheet-speed"]')) {
+    radio.disabled = unavailable && radio.value !== "";
+    radio.checked = radio.value === select.value;
+    radio.parentElement.classList.toggle("hidden", unavailable && radio.value === "default");
+    radio.parentElement.classList.toggle("active", radio.checked);
+  }
+}
+
+function selectSpeed(event) {
+  const value = event.target.value;
+  if (value === (state.selectedServiceTier ?? "")) return;
+  const list = $("sheet-model-list");
+  const position = list.scrollTop;
+  state.selectedServiceTier = value || null;
+  haptic(6);
+  renderProviderControls();
+  list.scrollTop = position;
+}
+
 function renderProviderControls() {
   const pSelect = $("provider-select");
   const mSelect = $("model-select");
@@ -997,6 +1035,7 @@ function renderProviderControls() {
   if (currentP) {
     if (!currentP.models.includes(state.selectedModel)) {
       state.selectedModel = currentP.defaultModel;
+      state.selectedServiceTier = null;
     }
     for (const m of currentP.models) {
       const opt = document.createElement("option");
@@ -1008,6 +1047,7 @@ function renderProviderControls() {
   }
 
   const detail = selectedModelDetail(currentP, state.selectedModel);
+  renderSpeedControls(detail);
   const efforts = Array.isArray(detail?.efforts) ? detail.efforts : [];
   if (eSelect) {
     eSelect.innerHTML = "";
@@ -1045,7 +1085,8 @@ function renderProviderControls() {
   const friendlyModel = modelDisplayName(currentP, state.selectedModel);
   const effortShort = state.selectedEffort ? effortShortLabel(state.selectedEffort) : "";
   const effortTag = effortShort ? ` · ${effortShort}` : "";
-  const summaryText = `${shortProvider} · ${friendlyModel}${effortTag}`;
+  const speed = state.selectedServiceTier === "priority" ? "快速" : state.selectedServiceTier === "default" ? "标准" : "";
+  const summaryText = `${shortProvider} · ${friendlyModel}${effortTag}${speed ? " · " + speed : ""}`;
 
   setProviderDot($("mobile-provider-dot"), state.selectedProvider);
   if ($("mobile-provider-label")) $("mobile-provider-label").textContent = shortProvider;
@@ -1054,8 +1095,8 @@ function renderProviderControls() {
   if ($("composer-chip-label")) $("composer-chip-label").textContent = `${shortProvider} · ${friendlyModel}`;
   const chipEffortEl = $("composer-chip-effort");
   if (chipEffortEl) {
-    if (effortShort) {
-      chipEffortEl.textContent = effortShort;
+    if (effortShort || speed) {
+      chipEffortEl.textContent = [effortShort, speed].filter(Boolean).join(" · ");
       chipEffortEl.classList.remove("hidden");
     } else {
       chipEffortEl.textContent = "";
@@ -1168,6 +1209,7 @@ function renderMobileModelSheet(currentP, detail, efforts, summaryText) {
         if (state.selectedModel === m.id) return;
         haptic(6);
         state.selectedModel = m.id;
+        state.selectedServiceTier = null;
         state.selectedEffort = null;
         renderProviderControls();
       });
@@ -1223,9 +1265,13 @@ function setComposerControlsOpen(open) {
   applyLayoutStates();
   if (next) {
     requestAnimationFrame(() => {
+      if (!state.composerControlsOpen) return;
+      $("mobile-model-sheet")?.focus({ preventScroll: true });
       const activeItem = $("sheet-model-list")?.querySelector(".sheet-model-item.active");
       activeItem?.scrollIntoView({ block: "nearest" });
     });
+  } else if ($("mobile-model-sheet")?.contains(document.activeElement)) {
+    $("composer-controls-toggle")?.focus({ preventScroll: true });
   }
 }
 
@@ -1379,10 +1425,11 @@ function renderMessages() {
           ? "上下文自动交接"
           : `${providerShortLabel(turn.provider)} · ${turn.model || ""}`;
     const effort = turn.role === "assistant" && turn.effort ? effortShortLabel(turn.effort) : "";
+    const requestedFast = turn.role === "assistant" && turn.serviceTier === "priority";
     const roleLabel = effort ? `${roleName} · ${effort}` : roleName;
     card.innerHTML = `
       <div class="msg-header">
-        <span>${escHtml(roleName)}${effort ? ` · <span>${escHtml(effort)}</span>` : ""}${turn.steered ? ' <span class="steered-badge">⚡ 已实时引导注入</span>' : ""}</span>
+        <span>${escHtml(roleName)}${effort ? ` · <span>${escHtml(effort)}</span>` : ""}${requestedFast ? " · <span>已请求快速</span>" : ""}${turn.steered ? ' <span class="steered-badge">⚡ 已实时引导注入</span>' : ""}</span>
       </div>
       <div class="msg-body" data-i18n-ignore></div>
       <div class="msg-footer">
@@ -1686,6 +1733,14 @@ async function changeQueueItem(thread, item, action) {
     renderMessages();
     if (action === "edit" && activeThread()?.id === thread.id) {
       const input = $("composer-input");
+      const { provider, model, effort, serviceTier } = result.item;
+      if (state.providers.some(p => p.id === provider && p.models.includes(model))) {
+        state.selectedProvider = provider;
+        state.selectedModel = model;
+        state.selectedEffort = effort || null;
+        state.selectedServiceTier = serviceTier ?? null;
+        renderProviderControls();
+      }
       input.value = result.item.content || "";
       saveCurrentDraft();
       autoResizeComposer();
@@ -2143,6 +2198,7 @@ function switchProvider(providerId) {
   state.selectedProvider = providerId;
   const p = state.providers.find((x) => x.id === providerId);
   if (p) state.selectedModel = p.defaultModel;
+  state.selectedServiceTier = null;
   state.selectedEffort = null;
   renderProviderControls();
 }
@@ -2466,6 +2522,7 @@ function selectThread(threadId, opts = {}) {
     state.selectedProvider = t.activeProvider;
     state.selectedModel = t.activeModel;
     state.selectedEffort = t.activeEffort || null;
+    state.selectedServiceTier = t.activeServiceTier ?? null;
   }
   if (jumpSearch && Array.isArray(jumpSearch.turnIds) && jumpSearch.turnIds.length) {
     state.inChatSearch = {
@@ -2521,6 +2578,7 @@ function startNewDraftThread() {
     void releaseEmptyThreadIfIdle(prevId);
   }
   state.activeThreadId = null;
+  state.selectedServiceTier = null;
   restoreCurrentDraft();
   watchThread();
   renderThreads();
@@ -2544,6 +2602,7 @@ async function createThread() {
       workspaceId: ws?.id,
       provider: state.selectedProvider,
       model: state.selectedModel,
+      serviceTier: state.selectedServiceTier,
       ...(state.selectedEffort ? { effort: state.selectedEffort } : {}),
     }),
   });
@@ -2704,6 +2763,7 @@ function threadFingerprint(t) {
     t.activeProvider || "",
     t.activeModel || "",
     t.activeEffort || "",
+    t.activeServiceTier || "",
     threadTurnCount(t),
     t.turnsLoaded === false ? 0 : 1,
     t.lastTurnAt || "",
@@ -2825,7 +2885,7 @@ async function sendMessage() {
   const content=rawText||(attachments.length?'请查看上传的附件':'');
   if(!content||submitting||pendingSubmission?.threadId===state.activeThreadId)return;
   submitting=true; updateRunStatus();
-  const provider=state.selectedProvider,model=state.selectedModel,effort=state.selectedEffort;
+  const provider=state.selectedProvider,model=state.selectedModel,effort=state.selectedEffort,serviceTier=state.selectedServiceTier;
   let threadId=state.activeThreadId;
   try {
     if(!threadId){await createThread();threadId=state.activeThreadId;}
@@ -2843,6 +2903,7 @@ async function sendMessage() {
         model,
         clientRequestId:requestId,
         ...(effort?{effort}:{}),
+        serviceTier,
         ...(attachments.length?{attachments}:{}),
         ...(quotedTurn?{quotedTurn}:{}),
       }),
@@ -2931,6 +2992,7 @@ function syncComposerPlaceholder() {
 function setComposerMode(mode) {
   hideSuggestBanner();
   state.composerMode = mode;
+  $("composer-controls-toggle")?.classList.toggle("hidden", mode === "workflow");
   for (const option of $("mode-sheet").querySelectorAll("[data-mode]")) {
     const selected = option.dataset.mode === mode;
     option.setAttribute("aria-pressed", String(selected));
@@ -2978,6 +3040,7 @@ async function convertThreadToWorkflow(note) {
     state.activeThreadId = res.thread.id;
     state.selectedProvider = res.thread.activeProvider;
     state.selectedModel = res.thread.activeModel;
+    state.selectedServiceTier = null;
     if (extra) { input.value = ""; saveCurrentDraft(); autoResizeComposer(); }
     renderThreads(); renderProviderControls(); renderMessages();
     showToast("Hermes 已接手，正在规划并分派…");
@@ -3022,6 +3085,7 @@ async function sendGoal() {
         maxRounds,
         provider: state.selectedProvider,
         model: state.selectedModel,
+        serviceTier: state.selectedServiceTier,
         ...(state.selectedEffort ? { effort: state.selectedEffort } : {}),
       }),
     });
@@ -3076,6 +3140,7 @@ async function sendWorkflow() {
     state.activeThreadId = res.thread.id;
     state.selectedProvider = res.thread.activeProvider;
     state.selectedModel = res.thread.activeModel;
+    state.selectedServiceTier = null;
     input.value = "";
     state.workflowPreview = null;
     $("workflow-preview")?.classList.add("hidden");
@@ -3771,9 +3836,12 @@ function bindEvents() {
   $("provider-select").addEventListener("change", (e) => switchProvider(e.target.value));
   $("model-select").addEventListener("change", (e) => {
     state.selectedModel = e.target.value;
+    state.selectedServiceTier = null;
     state.selectedEffort = null;
     renderProviderControls();
   });
+  $("speed-select").addEventListener("change", selectSpeed);
+  $("sheet-speed-section").addEventListener("change", selectSpeed);
   $("effort-select")?.addEventListener("change", (e) => {
     state.selectedEffort = e.target.value || null;
     if (state.selectedEffort) {
@@ -3977,6 +4045,7 @@ function applyBootstrapData(data, { preserveActive = false } = {}) {
     state.selectedProvider = active.activeProvider;
     state.selectedModel = active.activeModel;
     state.selectedEffort = active.activeEffort || null;
+    state.selectedServiceTier = active.activeServiceTier ?? null;
     // Instant 0ms hydration of recent turns for the active thread (background refresh still runs)
     if (active.turnsLoaded === false && (!Array.isArray(active.turns) || active.turns.length === 0)) {
       const cachedTurns = readActiveThreadCache(active.id);
