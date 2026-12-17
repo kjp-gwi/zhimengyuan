@@ -1662,15 +1662,24 @@ async function steerQueuedTurn(thread, item) {
     result = { status: error.status };
   }
   if (!result.thread) {
-    const snapshot = await api(path).catch(() => null);
-    if (snapshot?.thread) result.thread = snapshot.thread;
-    const latest = snapshot?.thread || state.threads.find(t => t.id === thread.id);
-    const receipt = latest?.turns?.find(t => t.queueId === item.id ||
-      (item.clientRequestId && t.clientRequestId === item.clientRequestId && t.role === "user"));
-    if (receipt) {
-      result.steered = receipt.steered;
-      result.executorQueued = receipt.executorQueued;
-      result.alreadyStarted = true;
+    // A gateway can disconnect while the executor is still accepting the input.
+    // Recheck only the receipt, never submit the same instruction twice.
+    for (const delay of [0, 500, 1000, 2000, 4000]) {
+      if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+      const snapshot = await api(path).catch(() => null);
+      if (snapshot?.thread) result.thread = snapshot.thread;
+      const current = state.threads.find(t => t.id === thread.id);
+      const latest = current?.updatedAt > result.thread?.updatedAt ? current : result.thread || current;
+      const receipt = latest?.turns?.find(t => t.queueId === item.id ||
+        (item.clientRequestId && t.clientRequestId === item.clientRequestId && t.role === "user"));
+      if (receipt) {
+        result.steered = receipt.steered;
+        result.executorQueued = receipt.executorQueued;
+        result.alreadyStarted = true;
+        break;
+      }
+      if (result.uncertain || [401, 404, 409].includes(result.status) || !snapshot ||
+          !latest?.queuedTurns?.some(q => q.id === item.id && q.steerUncertain)) break;
     }
   }
   pendingSteers.delete(thread.id);
@@ -1691,24 +1700,15 @@ function renderQueuedTurns(thread) {
   const bar = $("composer-queue-bar");
   if (!bar) return;
   const queued = Array.isArray(thread?.queuedTurns) ? thread.queuedTurns : [];
-  const deleted = thread?.deletedQueuedTurns || [];
-  if (!queued.length && !deleted.length) {
-    bar.classList.add("hidden");
-    bar.replaceChildren();
-    return;
-  }
-  const expanded = bar.dataset.threadId === thread.id && bar.querySelector("details")?.open;
-  bar.dataset.threadId = thread.id;
-  bar.classList.remove("hidden");
   bar.replaceChildren();
-  if (queued.length) {
-    const header = document.createElement("div");
-    header.className = "composer-queue-header";
-    header.textContent = queued.some(q => q.steerUncertain && pendingSteers.get(thread.id) !== q.id)
-      ? "请核对引导记录，再编辑或删除待核对项"
-      : `待执行队列 (${queued.length}) · 当前任务完成后将自动追加执行`;
-    bar.appendChild(header);
-  }
+  bar.classList.toggle("hidden", !queued.length);
+  if (!queued.length) return;
+  const header = document.createElement("div");
+  header.className = "composer-queue-header";
+  header.textContent = queued.some(q => q.steerUncertain && pendingSteers.get(thread.id) !== q.id)
+    ? "请核对引导记录，再编辑或删除待核对项"
+    : `待执行队列 (${queued.length}) · 当前任务完成后将自动追加执行`;
+  bar.appendChild(header);
   queued.forEach((item, idx) => {
     const row = document.createElement("div");
     row.className = "composer-queue-item";
@@ -1736,7 +1736,7 @@ function renderQueuedTurns(thread) {
     row.querySelector('[data-q-act="remove"]').addEventListener("click", async () => {
       const confirmed = await showConfirmDialog({
         title: "删除排队任务",
-        message: "确定删除这条排队任务吗？删除后可在本对话中恢复。",
+        message: "确定删除这条排队任务吗？可在「快速跳转」中恢复。",
         detail: (item.content || "").slice(0, 160),
         confirmText: "确认删除", cancelText: "取消", tone: "danger",
       });
@@ -1744,33 +1744,16 @@ function renderQueuedTurns(thread) {
     });
     bar.appendChild(row);
   });
-  if (!deleted.length) return;
-  // Keep the latest undo available in one click even when the active queue is empty.
-  const latest = document.createElement("div");
-  latest.className = "composer-queue-item";
-  latest.innerHTML = '<span class="composer-queue-header">已删除</span>';
-  bar.appendChild(latest);
-  const older = document.createElement("details");
-  older.innerHTML = '<summary class="composer-queue-header">更早删除的任务</summary>';
-  older.open = !!expanded;
-  if (deleted.length > 1) bar.appendChild(older);
-  deleted.forEach((item, index) => {
-    const row = index ? document.createElement("div") : latest;
-    row.className = "composer-queue-item";
-    const preview = document.createElement("span");
-    preview.className = "composer-queue-text";
-    preview.textContent = item.content;
-    preview.title = item.content;
-    const restore = document.createElement("button");
-    restore.type = "button";
-    restore.className = "composer-queue-btn";
-    restore.dataset.qAct = "restore";
-    restore.textContent = "恢复";
-    restore.dataset.tooltip = "恢复到队列，对话空闲时立即执行";
-    restore.addEventListener("click", () => changeQueueItem(thread, item, "restore"));
-    row.append(preview, restore);
-    if (index) older.appendChild(row);
+}
+
+async function restoreQueueItem(thread, item) {
+  const confirmed = await showConfirmDialog({
+    title: "恢复排队任务",
+    message: item.steerUncertain ? "引导结果待核对，恢复后仍暂停自动发送。" : "恢复到队列，对话空闲时立即执行",
+    detail: item.content,
+    confirmText: "确认恢复",
   });
+  if (confirmed && activeThread()?.id === thread.id) await changeQueueItem(thread, item, "restore");
 }
 
 const pendingQueueChanges = new Set();
@@ -2228,7 +2211,7 @@ async function refreshQuotas(providerId = null, itemBtn = null, { silent = false
       .join(" · ");
     if (!silent) showToast(`已刷新：${summary || "完成"}`);
   } catch (err) {
-    showToast(`刷新失败: ${err.message}`);
+    if (!silent) showToast(`刷新失败: ${err.message}`);
   } finally {
     if (btn) {
       btn.disabled = false;
@@ -3209,11 +3192,13 @@ async function sendWorkflow() {
   finally { sendBtn.disabled = false; input.focus(); }
 }
 
-function openPalette() {
+function openPalette({ restoreThreadId } = {}) {
   if (isMobileViewport()) setDrawerOpen(false);
   const backdrop = $("palette-backdrop");
   backdrop.classList.remove("hidden");
   const input = $("palette-input");
+  input.dataset.restoreThread = restoreThreadId || "";
+  input.placeholder = t(restoreThreadId ? "搜索已删除的排队任务…" : "搜索对话列表、或切换模型…");
   input.value = "";
   renderPaletteItems("");
   input.focus();
@@ -3225,7 +3210,6 @@ function closePalette() {
 
 function renderPaletteItems(query) {
   const list = $("palette-list");
-  list.replaceChildren();
   const q = query.trim().toLowerCase();
   const fillPrompt = (text) => {
     const input = $("composer-input");
@@ -3238,7 +3222,21 @@ function renderPaletteItems(query) {
     input.setSelectionRange(input.value.length, input.value.length);
   };
   const curThread = activeThread();
+  const deleted = curThread?.deletedQueuedTurns || [];
+  const restoreId = $("palette-input").dataset.restoreThread;
+  if (restoreId) {
+    if (curThread?.id !== restoreId) return closePalette();
+    return renderPaletteEntries(list, deleted.filter(item => (item.content || "").toLowerCase().includes(q)).map(item => ({
+      label: (item.content || "").slice(0, 160), literal: true, tag: "已删除",
+      run: () => restoreQueueItem(curThread, item),
+    })));
+  }
   const quickActions = [
+    ...(deleted.length ? [{
+      label: "恢复排队任务",
+      tag: "已删除",
+      run: () => openPalette({ restoreThreadId: curThread.id }),
+    }] : []),
     ...(curThread && !curThread.workflow ? [{
       label: "🔄 把当前对话转为工作流",
       tag: "工作流",
@@ -3334,15 +3332,28 @@ function renderPaletteItems(query) {
     })),
   ].filter((e) => !q || `${e.label} ${e.tag} ${t(e.label)} ${t(e.tag)}`.toLowerCase().includes(q));
 
+  renderPaletteEntries(list, entries);
+}
+
+function renderPaletteEntries(list, entries) {
+  list.replaceChildren();
   for (const entry of entries) {
     const li = document.createElement("li");
     const labelSpan = document.createElement("span");
     labelSpan.textContent = entry.label;
+    labelSpan.style.overflowWrap = "anywhere";
     if (entry.literal) labelSpan.dataset.i18nIgnore = "";
     const tagSpan = document.createElement("span");
     tagSpan.style.cssText = "color:var(--text-dim);font-size:11px;flex-shrink:0;";
     tagSpan.textContent = entry.tag;
     li.append(labelSpan, tagSpan);
+    li.tabIndex = 0;
+    li.addEventListener("keydown", e => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        li.click();
+      }
+    });
     li.addEventListener("click", () => {
       closePalette();
       entry.run();
