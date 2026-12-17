@@ -1590,17 +1590,22 @@ function renderQueuedTurns(thread) {
   const bar = $("composer-queue-bar");
   if (!bar) return;
   const queued = Array.isArray(thread?.queuedTurns) ? thread.queuedTurns : [];
-  if (!queued.length) {
+  const deleted = thread?.deletedQueuedTurns || [];
+  if (!queued.length && !deleted.length) {
     bar.classList.add("hidden");
     bar.replaceChildren();
     return;
   }
+  const expanded = bar.dataset.threadId === thread.id && bar.querySelector("details")?.open;
+  bar.dataset.threadId = thread.id;
   bar.classList.remove("hidden");
   bar.replaceChildren();
-  const header = document.createElement("div");
-  header.className = "composer-queue-header";
-  header.textContent = `待执行队列 (${queued.length}) · 当前任务完成后将自动追加执行`;
-  bar.appendChild(header);
+  if (queued.length) {
+    const header = document.createElement("div");
+    header.className = "composer-queue-header";
+    header.textContent = `待执行队列 (${queued.length}) · 当前任务完成后将自动追加执行`;
+    bar.appendChild(header);
+  }
   queued.forEach((item, idx) => {
     const row = document.createElement("div");
     row.className = "composer-queue-item";
@@ -1610,7 +1615,7 @@ function renderQueuedTurns(thread) {
       <span class="composer-queue-actions">
         <button type="button" class="composer-queue-btn steer" data-q-act="steer" data-tooltip="向正在执行的任务实时注入引导消息（不中断原任务）">引导</button>
         <button type="button" class="composer-queue-btn" data-q-act="edit" data-tooltip="移回输入框修改">编辑</button>
-        <button type="button" class="composer-queue-btn danger" data-q-act="remove" data-tooltip="取消此条排队消息">✕</button>
+        <button type="button" class="composer-queue-btn danger" data-q-act="remove" data-tooltip="删除排队任务" aria-label="删除排队任务">✕</button>
       </span>
     `;
     row.querySelector(".composer-queue-text").textContent = item.content || "";
@@ -1626,35 +1631,74 @@ function renderQueuedTurns(thread) {
         showToast(`引导失败: ${err.message}`);
       }
     });
-    row.querySelector('[data-q-act="edit"]')?.addEventListener("click", async () => {
-      try {
-        const res = await api(`/api/threads/${encodeURIComponent(thread.id)}/queue/${encodeURIComponent(item.id)}`, { method: "DELETE" });
-        if (res.thread) replaceThread(res.thread);
-        const input = $("composer-input");
-        if (input) {
-          input.value = item.content || "";
-          saveCurrentDraft();
-          autoResizeComposer();
-          input.focus();
-        }
-        renderQueuedTurns(activeThread());
-        updateRunStatus();
-      } catch (err) {
-        showToast(`操作失败: ${err.message}`);
-      }
-    });
-    row.querySelector('[data-q-act="remove"]')?.addEventListener("click", async () => {
-      try {
-        const res = await api(`/api/threads/${encodeURIComponent(thread.id)}/queue/${encodeURIComponent(item.id)}`, { method: "DELETE" });
-        if (res.thread) replaceThread(res.thread);
-        renderQueuedTurns(activeThread());
-        showToast("已取消排队消息");
-      } catch (err) {
-        showToast(`取消失败: ${err.message}`);
-      }
+    row.querySelector('[data-q-act="edit"]').addEventListener("click", () => changeQueueItem(thread, item, "edit"));
+    row.querySelector('[data-q-act="remove"]').addEventListener("click", async () => {
+      const confirmed = await showConfirmDialog({
+        title: "删除排队任务",
+        message: "确定删除这条排队任务吗？删除后可在本对话中恢复。",
+        detail: (item.content || "").slice(0, 160),
+        confirmText: "确认删除", cancelText: "取消", tone: "danger",
+      });
+      if (confirmed) await changeQueueItem(thread, item, "remove");
     });
     bar.appendChild(row);
   });
+  if (!deleted.length) return;
+  // Keep the latest undo available in one click even when the active queue is empty.
+  const latest = document.createElement("div");
+  latest.className = "composer-queue-item";
+  latest.innerHTML = '<span class="composer-queue-header">已删除</span>';
+  bar.appendChild(latest);
+  const older = document.createElement("details");
+  older.innerHTML = '<summary class="composer-queue-header">更早删除的任务</summary>';
+  older.open = !!expanded;
+  if (deleted.length > 1) bar.appendChild(older);
+  deleted.forEach((item, index) => {
+    const row = index ? document.createElement("div") : latest;
+    row.className = "composer-queue-item";
+    const preview = document.createElement("span");
+    preview.className = "composer-queue-text";
+    preview.textContent = item.content;
+    preview.title = item.content;
+    const restore = document.createElement("button");
+    restore.type = "button";
+    restore.className = "composer-queue-btn";
+    restore.dataset.qAct = "restore";
+    restore.textContent = "恢复";
+    restore.dataset.tooltip = "恢复到队列，对话空闲时立即执行";
+    restore.addEventListener("click", () => changeQueueItem(thread, item, "restore"));
+    row.append(preview, restore);
+    if (index) older.appendChild(row);
+  });
+}
+
+const pendingQueueChanges = new Set();
+async function changeQueueItem(thread, item, action) {
+  const path = `/api/threads/${encodeURIComponent(thread.id)}/queue/${encodeURIComponent(item.id)}`;
+  if (pendingQueueChanges.has(path)) return;
+  pendingQueueChanges.add(path);
+  try {
+    const result = action === "remove"
+      ? await api(path, { method: "DELETE" })
+      : await api(path + "/" + action, { method: "POST" });
+    replaceThread(result.thread);
+    renderThreads();
+    renderMessages();
+    if (action === "edit" && activeThread()?.id === thread.id) {
+      const input = $("composer-input");
+      input.value = result.item.content || "";
+      saveCurrentDraft();
+      autoResizeComposer();
+      input.focus();
+    } else if (action === "restore") {
+      watchThread();
+      showToast("已恢复排队任务");
+    }
+  } catch (err) {
+    showToast(`操作失败: ${err.message}`);
+  } finally {
+    pendingQueueChanges.delete(path);
+  }
 }
 
 const expandedSteps = new Map();
@@ -2106,7 +2150,7 @@ function switchProvider(providerId) {
 async function releaseEmptyThreadIfIdle(prevThreadId) {
   if (!prevThreadId) return;
   const prev = state.threads.find((t) => t.id === prevThreadId);
-  if (!prev || prev.turnsLoaded === false || threadTurnCount(prev) > 0) return;
+  if (!prev || prev.turnsLoaded === false || threadTurnCount(prev) > 0 || prev.queuedTurns?.length || prev.deletedQueuedTurns?.length) return;
   if (prev.liveRun && !["completed", "failed", "interrupted"].includes(prev.liveRun.status)) return;
   state.threads = state.threads.filter((t) => t.id !== prevThreadId);
   renderThreads();
@@ -2664,6 +2708,7 @@ function threadFingerprint(t) {
     t.lastTurnAt || "",
     lastTurn ? `${lastTurn.id || ""}:${(lastTurn.content || "").length}:${lastTurn.steered ? 1 : 0}` : "",
     queued.map((q) => q.id).join(","),
+    (t.deletedQueuedTurns || []).map(q => q.id).join(","),
     t.goal ? `${t.goal.status}:${t.goal.round}:${t.goal.maxRounds}` : "",
     deliverySignature(t.delivery),
     consultationSignature(t.consultation),
