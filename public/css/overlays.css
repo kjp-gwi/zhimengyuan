@@ -1015,8 +1015,18 @@ body.has-live-wallpaper.has-wallpaper .confirm-sheet {
 #toast {
   pointer-events: none;
 }
-body:has(#speed-select:not(.hidden)) #toast {
-  bottom: calc(84px + var(--safe-bottom));
+/* Mobile toasts already have a top inset. A bottom inset would stretch them. */
+@media (min-width: 861px) {
+  body:has(#speed-select:not(.hidden)) #toast {
+    bottom: calc(84px + var(--safe-bottom));
+  }
+}
+@media (max-width: 860px) {
+  #toast {
+    width: fit-content;
+    margin-inline: auto;
+    padding: 6px 12px;
+  }
 }
 body:has(#mobile-model-sheet[data-open="true"]) #toast {
   top: calc(8px + var(--safe-top));
