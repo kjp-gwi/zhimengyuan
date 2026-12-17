@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { modelServiceTiers } from "../lib/effort.mjs";
 import { createModelCatalogRefresh } from "../public/js/model-catalog-refresh.js";
 
 const nativeTurns = [];
@@ -72,11 +73,19 @@ before(async () => {
         if (params.executor === "antigravity" && agyRetryAt > Date.now()) {
           return res.end(JSON.stringify({ type: "rpc/error", error: "All agy accounts are currently in rate-limit cooldown" }));
         }
-        result = { data: [{ id: "test-model", isDefault: true }] };
+        result = { data: [{
+          id: "test-model", isDefault: true,
+          ...(params.executor === "codex" ? {
+            serviceTiers: [{ id: "priority", name: "Fast" }, { id: "experimental" }],
+            supportedReasoningEfforts: ["high", "low"],
+          } : {}),
+        }] };
         break;
+      case "thread/start":
       case "agent/thread/start":
         result = { thread: { id: `session-new-${++createdSessions}` } };
         break;
+      case "turn/start":
       case "agent/turn/start": {
         if (params.threadId === "session-failover-acc1") {
           return res.end(JSON.stringify({ type: "rpc/error", error: "429 RESOURCE_EXHAUSTED: quota exceeded on acc_1" }));
@@ -86,6 +95,8 @@ before(async () => {
           id: `native-${nativeTurns.length + 1}`,
           threadId: params.threadId,
           input: params.input[0].text,
+          serviceTier: Object.hasOwn(params, "serviceTier") ? params.serviceTier : "omitted",
+          effort: params.effort,
           status: (params.threadId.startsWith("session-new-") || isInlineQuotaSession) ? "completed" : "inProgress",
           items: isInlineQuotaSession
             ? [{ type: "agentMessage", status: "completed", text: "\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 1h29m12s.\n" }]
@@ -98,6 +109,7 @@ before(async () => {
       case "agent/turn/interrupt":
         result = {};
         break;
+      case "thread/read":
       case "agent/thread/read": {
         const turns = nativeTurns.filter((turn) => turn.threadId === params.threadId);
         const gate = readGates.get(params.threadId);
@@ -135,6 +147,7 @@ before(async () => {
     workspaces: [{ id: "ws-test", name: "Test" }],
     threads: [
       makeThread("queue"),
+      makeThread("speed", { activeProvider: "codex", nativeSessions: { codex: "session-speed" } }),
       makeThread("undo", {
         liveRun: { status: "paused" },
         queuedTurns: ["one", "two", "three"].map(id => ({
@@ -290,6 +303,47 @@ test("native recovery preserves a missing turn and imports a completed reply onl
   assert.deepEqual(thread.turns.map(({ id, role, content }) => ({ id, role, content })), [
     { id: "unit-turn", role: "assistant", content: "完成 unit-turn" },
   ]);
+});
+
+test("speed options require advertised priority on an eligible transport", () => {
+  const model = { serviceTiers: [{ id: "priority" }] };
+  assert.deepEqual(modelServiceTiers("claude", model), ["default", "priority"]);
+  assert.deepEqual(modelServiceTiers("claude", {serviceTiers: []}), []);
+  assert.deepEqual(modelServiceTiers("agy", model), []);
+  assert.deepEqual(modelServiceTiers("codex", {additionalSpeedTiers: ["priority"]}), ["default", "priority"]);
+  assert.deepEqual(modelServiceTiers("codex", {serviceTiers: [], additionalSpeedTiers: ["priority"]}), []);
+});
+
+test("speed is validated against the selected model before admission, independently of effort", async () => {
+  const catalog = await client.providers();
+  assert.deepEqual(catalog.find(p => p.id === "codex").modelDetails[0].serviceTiers, ["default", "priority"]);
+  for (const [provider, serviceTier] of [["agy", "priority"], ["claude", "priority"], ["codex", "experimental"], ["codex", ["priority"]]]) {
+    const body = { provider, model: "test-model", serviceTier };
+    assert.equal((await request("speed/turns", "POST", { ...body, content: "invalid" })).status, 400);
+    assert.equal((await request("speed/goal", "POST", { ...body, goal: "invalid" })).status, 400);
+  }
+  assert.equal((await storedThread("speed")).turns.length, 0);
+});
+
+test("queued speed changes reach the same native session, including reset after Fast", async () => {
+  const submit = (id, serviceTier) => request("speed/turns", "POST", {
+    content: id, clientRequestId: id, provider: "codex", model: "test-model", effort: "high", serviceTier,
+  });
+  assert.equal((await submit("fast", "priority")).status, 202);
+  assert.equal((await submit("fast", "default")).status, 409);
+  assert.equal((await submit("normal", "default")).data.queueLength, 1);
+  assert.equal((await submit("reset", null)).data.queueLength, 2);
+  const read = () => storedThread("speed");
+  for (const [id, tier] of [["fast", "priority"], ["normal", "default"], ["reset", null]]) {
+    const thread = await waitFor(read, t => t.liveRun?.clientRequestId === id && t.liveRun.status === "running");
+    assert.equal(thread.activeServiceTier, tier);
+    const turn = nativeTurns.find(t => t.id === thread.liveRun.turnId);
+    assert.equal(turn.serviceTier, tier);
+    assert.equal(turn.effort, "high");
+    complete(turn);
+  }
+  const final = await waitFor(read, t => t.liveRun.status === "completed");
+  assert.deepEqual(final.turns.filter(t => t.role === "assistant").map(t => t.serviceTier), ["priority", "default", null]);
 });
 
 test("queued turns drain in FIFO order and persist concurrent thread metadata changes", async () => {
