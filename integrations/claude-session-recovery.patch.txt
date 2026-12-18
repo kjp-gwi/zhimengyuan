@@ -1,0 +1,251 @@
+Claude session recovery for the separate Workbench executor
+Base: multi-agent-executor d617bce (Bun 1.4.4)
+Change: 8359c46
+
+Apply from the executor root with a clean checkout of the base revision.
+Save this file locally and substitute its path below.
+
+  git apply --check /path/to/claude-session-recovery.patch.txt
+  git apply /path/to/claude-session-recovery.patch.txt
+  bun test tests/claude-transport.test.ts
+
+This patch resumes initialized sessions after timeout, distinguishes scheduler
+events from session creation and records known failures in both task stores.
+An ambiguous exit blocks automatic replay. Tests use a simulated CLI.
+
+MIT License
+
+Copyright (c) 2026 lezi-fun
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+diff --git a/agent-service.ts b/agent-service.ts
+index 8defd24..4760741 100644
+--- a/agent-service.ts
++++ b/agent-service.ts
+@@ -1,4 +1,4 @@
+-import { unknownSettleGraceMs } from "./workbench-ledger";
++import { CLAUDE_FAILURES, unknownSettleGraceMs } from "./workbench-ledger";
+ import { agySessionReaper, type AgySessionReaper } from "./agy-session-reaper";
+ import { detectAgyInlineQuotaError } from "./agy-account-pool";
+ /** Durable AGY viewer/admission adapter. ACP protocol handling stays in AcpTransport. */
+@@ -488,7 +488,7 @@ export class AgentService {
+       ...(row.status === "unknown"
+         ? { outcomeUnknown: true, error: { message: "Execution outcome unknown; automatic retry is blocked", reason: row.reason } }
+         : row.status === "failed" && row.reason
+-          ? { error: { message: row.reason, reason: row.reason } }
++          ? { error: { message: CLAUDE_FAILURES.get(row.reason) ?? row.reason, reason: row.reason } }
+           : {}),
+       createdAt: Math.floor(row.created_at / 1000), updatedAt: Math.floor(row.updated_at / 1000),
+       items };
+@@ -706,7 +706,8 @@ export class AgentService {
+         result = { stopReason: "cancelled" };
+       } else result = await this.transport!.prompt({ sessionId: run.nativeSessionId, prompt: input });
+       const status = result.stopReason === "end_turn" ? "completed" : result.stopReason === "cancelled" ? "interrupted"
+-        : ["max_tokens", "max_turn_requests", "refusal"].includes(result.stopReason) ? "failed" : "unknown";
++        : ["max_tokens", "max_turn_requests", "refusal"].includes(result.stopReason)
++          || (this.executorName === "claude" && CLAUDE_FAILURES.has(result.stopReason)) ? "failed" : "unknown";
+       if (status === "unknown") { this.markUnknown(run, "unrecognized_native_stop_reason"); return; }
+       this.flushStreamItemsForTurn(run.runId);
+       const items = (this.db.query("SELECT payload FROM agent_items WHERE turn_id=? ORDER BY sequence").all(run.runId) as any[]).map(r => parse(r.payload));
+diff --git a/claude-transport.ts b/claude-transport.ts
+index 886be00..ca8d4ba 100644
+--- a/claude-transport.ts
++++ b/claude-transport.ts
+@@ -181,6 +181,7 @@ export class ClaudeTransport implements AgentTransport {
+       let stderrText = "";
+       let emittedText = false;
+       let resultError = "";
++      let sawNativeSession = false;
+
+       const emit = (update: any) => {
+         try {
+@@ -190,6 +191,12 @@ export class ClaudeTransport implements AgentTransport {
+
+       const handleEvent = (ev: any) => {
+         if (!ev || typeof ev !== "object") return;
++        // A first turn can time out or be cancelled after Claude has already
++        // created its conversation. Scheduler events carry no session_id.
++        if (ev.session_id === sessionId && ev.type !== "result") {
++          sawNativeSession = true;
++          cfg.used = true;
++        }
+         if (ev.type === "stream_event" && ev.event?.type === "content_block_delta") {
+           const delta = ev.event.delta;
+           if (delta?.type === "text_delta" && typeof delta.text === "string" && delta.text) {
+@@ -276,24 +283,25 @@ export class ClaudeTransport implements AgentTransport {
+           return;
+         }
+         const combinedErr = `${resultError}\n${stderrText}`;
+-        if (useResume && !emittedText && /No conversation found with session ID/i.test(combinedErr)) {
+-          cfg.used = false;
+-          resolve(runOnce(false));
++        if (code === null || code === 75 || code === 255) {
++          reject(new Error("Claude stopped without a trusted execution result"));
+           return;
+         }
+-        if (resultError) {
+-          if (!emittedText) {
+-            emit({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: resultError } });
+-          }
+-          resolve({ stopReason: "end_turn" });
++        if (useResume && !sawNativeSession && !emittedText && /No conversation found with session ID/i.test(combinedErr)) {
++          cfg.used = false;
++          resolve(runOnce(false));
+           return;
+         }
+-        if (code !== 0) {
+-          const msg = (stderrText || `Claude CLI exited with code ${code}`).trim();
++        if (resultError || code !== 0) {
++          const collision = stderrText.split("\n").some(line =>
++            line.trim() === `Error: Session ID ${sessionId} is already in use.`);
++          const stopReason = collision ? "claude_session_in_use"
++            : code === 124 ? "claude_timeout" : "claude_execution_failed";
+           if (!emittedText) {
+-            emit({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: msg } });
++            const text = resultError || stderrText.trim() || `Claude CLI exited with code ${code}`;
++            emit({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
+           }
+-          resolve({ stopReason: "end_turn" });
++          resolve({ stopReason });
+           return;
+         }
+         cfg.used = true;
+diff --git a/tests/claude-transport.test.ts b/tests/claude-transport.test.ts
+new file mode 100644
+index 0000000..43b5b07
+--- /dev/null
++++ b/tests/claude-transport.test.ts
+@@ -0,0 +1,90 @@
++import { expect, test } from "bun:test";
++import { mkdtempSync, rmSync } from "node:fs";
++import { join } from "node:path";
++import { tmpdir } from "node:os";
++import { ClaudeTransport } from "../claude-transport";
++import { AgentService } from "../agent-service";
++import { WorkbenchLedger } from "../workbench-ledger";
++
++const bridge = `
++const req = await Bun.stdin.json();
++const event = obj => console.log(JSON.stringify(obj));
++if (req.action === 'status') {
++  event({ok:true,version:"test"});
++} else if (req.prompt === 'timeout') {
++  event({type:'system', subtype:'init', session_id:req.sessionId});
++  event({type:'stream_event',session_id:req.sessionId,event:{type:'content_block_delta',delta:{type:'text_delta',text:'partial'}}});
++  process.exit(124);
++} else if (req.prompt === 'busy') {
++  console.error('Error: Session ID ' + req.sessionId + ' is already in use.');
++  process.exit(1);
++} else if (req.prompt === 'rejected') {
++  event({type:'result', is_error:true, result:'error from CLI'});
++} else if (req.prompt === 'missing' && req.resume) {
++  event({type:'result', session_id:req.sessionId, is_error:true,
++    result:'No conversation found with session ID: '+req.sessionId});
++  process.exit(1);
++} else if (req.prompt === 'queue') {
++  event({type:'assistant',message:{content:[{type:'tool_use',name:'AcquireExecutionSlot',id:'runner-slot:job-000000000001'}]}});
++  process.exit(124);
++} else if (req.prompt === 'unknown') {
++  process.exit(75);
++} else {
++  event({type:'result',result:req.resume?'resumed':'new'});
++}`;
++
++async function fixture(check: (turn: (prompt: string) => Promise<any>) => Promise<void>) {
++  const dir = mkdtempSync(join(tmpdir(),"claude-resume-"));
++  const ledger = new WorkbenchLedger(join(dir,"ledger.db"));
++  const service = new AgentService({
++    ledger, executor:"claude", cwd:dir, statePath:join(dir,"agent.db"), broadcast:()=>{},
++    transportFactory:callbacks=>new ClaudeTransport({command:process.execPath,args:["-e",bridge],cwd:dir,...callbacks}),
++  });
++  try {
++    const {thread} = await service.rpc("agent/thread/start",{executor:"claude"});
++    await check(async (text)=>{
++      const {turnId} = await service.rpc("agent/turn/start",{threadId:thread.id,input:[{type:"text",text}]});
++      for(let i=0;i<400 && service.blockers().length;i++) await Bun.sleep(5);
++      const {thread:read} = await service.rpc("agent/thread/read",{threadId:thread.id});
++      const row:any = ledger.db.query("SELECT status, assistant_text FROM workbench_tasks WHERE turn_id=?").get(turnId);
++      return {turn:read.turns.at(-1),row};
++    });
++  } finally {
++    await service.close();
++    ledger.db.close();
++    rmSync(dir,{recursive:true,force:true});
++  }
++}
++
++test("Claude resumes a previously initialized session after a timeout",()=>fixture(async turn=>{
++  const first = await turn("timeout");
++  const next = await turn("next");
++  expect(next.row.assistant_text).toBe("resumed");
++  expect(next.turn.status).toBe("completed");
++  expect(first.row.assistant_text).toContain("partial");
++  expect(first.turn.status).toBe("failed");
++  expect(first.turn.error.reason).toBe("claude_timeout");
++  expect(first.row.status).toBe("failed");
++}));
++
++test("Claude session collision and CLI error are failures in both records",()=>fixture(async turn=>{
++  for (const input of ["busy","rejected"]) {
++    const {turn:read,row} = await turn(input);
++    expect(read.status).toBe("failed");
++    expect(row.status).toBe("failed");
++  }
++}));
++
++test("only a real Claude session changes the next launch to resume",()=>fixture(async turn=>{
++  expect((await turn("queue")).row.status).toBe("failed");
++  expect((await turn("next")).row.assistant_text).toBe("new");
++  expect((await turn("missing")).row.assistant_text).toBe("new");
++}));
++
++test("an uncertain bridge exit cannot report success or replay",async()=>{
++  const native = new ClaudeTransport({command:process.execPath,args:["-e",bridge],cwd:tmpdir()});
++  const {sessionId} = await native.newSession({});
++  await expect(native.prompt({sessionId,prompt:[{type:"text",text:"unknown"}]}))
++    .rejects.toThrow("without a trusted execution result");
++  await native.close();
++});
+diff --git a/workbench-ledger.ts b/workbench-ledger.ts
+index e6ffd19..d2e839e 100644
+--- a/workbench-ledger.ts
++++ b/workbench-ledger.ts
+@@ -4,6 +4,11 @@ import { mkdirSync } from "node:fs";
+ import { dirname } from "node:path";
+
+ export const TERMINAL_STATUSES = new Set(["completed", "failed", "interrupted"]);
++export const CLAUDE_FAILURES = new Map([
++  ["claude_timeout", "Claude 执行超时，任务未正常结束"],
++  ["claude_session_in_use", "Claude 会话已在使用，任务未启动"],
++  ["claude_execution_failed", "Claude 执行失败，请查看执行记录"],
++]);
+ const STREAMING_DELTA_METHODS = new Set([
+   "agent/session/update",
+   "item/agentMessage/delta",
+@@ -326,7 +331,8 @@ export class WorkbenchLedger {
+     const task = this.boundEngine(key, binding);
+     if (TERMINAL_STATUSES.has(task.status)) return;
+     const status = stopReason === "end_turn" ? "completed" : stopReason === "cancelled" ? "interrupted"
+-      : ["max_tokens", "max_turn_requests", "refusal", "quota_exhausted"].includes(stopReason) ? "failed" : null;
++      : ["max_tokens", "max_turn_requests", "refusal", "quota_exhausted"].includes(stopReason)
++        || (binding.executor === "claude" && CLAUDE_FAILURES.has(stopReason)) ? "failed" : null;
+     if (!status) { this.unknown(key, "unrecognized_native_engine_stop_reason"); return; }
+     this.engineEvent(key, binding, "agent/promptCompleted", { stopReason });
+     this.db.query("UPDATE workbench_tasks SET status=?,reason=?,updated_at=? WHERE task_key=?")
