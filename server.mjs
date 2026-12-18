@@ -1,3 +1,4 @@
+import { recoveryKey } from "./public/js/recovery.js";
 import { isDeepStrictEqual } from "node:util";
 import { replyGroups, reconcileReplies } from "./lib/queued-replies.mjs";
 import { heartbeat } from "./backend/deployment.mjs";
@@ -162,6 +163,17 @@ function broadcastEvent(type, payload) {
       sseClients.delete(client);
     }
   }
+}
+
+// Carry the checked revision into the write. JSON reads share their cached object,
+// so stage just this row separately until the atomic rename succeeds.
+function decisionSnapshot(id) {
+  const store = readStore();
+  const i = store.threads.findIndex(t => t.id === id);
+  if (i < 0 || snapshotKey) return { store, thread: store.threads[i] };
+  const threads = store.threads.slice();
+  const thread = threads[i] = structuredClone(threads[i]);
+  return { store: { ...store, threads }, thread };
 }
 
 function saveThread(thread) {
@@ -459,6 +471,9 @@ function launchThreadTurn(thread, item) {
     } catch (error) {
       const failMsg = String(error?.message || error || '');
       const isDefinitivePreStart = !thread.liveRun.turnId;
+      // Transport failures can lose an accepted start. Only a definitive rejection
+      // permits detaching a session when no native turn id was received.
+      if (isDefinitivePreStart && error?.definitive === true) thread.liveRun.startRejected = true;
       thread.liveRun.status = terminal(thread.liveRun.status) ? thread.liveRun.status : ((error?.definitive || isDefinitivePreStart) ? 'failed' : 'unknown');
       if (terminal(thread.liveRun.status)) thread.liveRun.completedAt ||= new Date().toISOString();
       thread.liveRun.updatedAt = new Date().toISOString();
@@ -723,6 +738,23 @@ function hasNativeBinding(thread) {
     [run.threadId, run.turnId].every(id => typeof id === "string" && id.trim());
 }
 
+// A local failure or interruption alone cannot prove a stop. Require the executor
+// to report that exact last turn as stopped before detaching its session.
+async function stoppedAtExecutor(thread) {
+  if (!hasNativeBinding(thread)) return false;
+  const { provider, threadId, turnId } = thread.liveRun;
+  if (thread.nativeSessions?.[provider] && thread.nativeSessions[provider] !== threadId) return false;
+  const executor = provider === "agy" ? "antigravity" : provider;
+  try {
+    const result = await rpc(provider === "codex" ? "thread/read" : "agent/thread/read",
+      { executor, threadId, includeTurns: true }, 5000);
+    const last = result?.thread?.turns?.at(-1);
+    return result?.thread?.id === threadId && last?.id === turnId && ["interrupted", "failed"].includes(last.status);
+  } catch {
+    return false;
+  }
+}
+
 // Match the existing 30-minute workflow read-back window. Missing timestamps
 // and stale snapshots are not grounds to contact a former executor.
 function needsCompletedDetails(thread, now = Date.now()) {
@@ -862,7 +894,7 @@ const QUOTA_TRIGGER_COOLDOWN_MS = Math.max(0, Number(process.env.QUOTA_TRIGGER_C
 const QUOTA_AUTO_STALE_MS = Math.max(60_000, Number(process.env.QUOTA_AUTO_STALE_MS ?? 180_000));
 const QUOTA_AUTO_COOLDOWN_MS = Math.max(60_000, Number(process.env.QUOTA_AUTO_COOLDOWN_MS ?? 300_000));
 let lastQuotaTriggerAt = 0;
-const { mergeThread, readStore, readThread, snapshotKey, readWorkday, readFollowupThreads, writeStore } = openStore({
+const { mergeThread, readStore, readThread, readThreadView, snapshotKey, readWorkday, readFollowupThreads, writeStore } = openStore({
   dataDir: DATA_DIR,
   storePath: STORE_PATH,
   defaultWorkspacePath: DEFAULT_WORKSPACE_PATH,
@@ -998,7 +1030,7 @@ function refreshSummary(thread) {
   const key = snapshotKey?.(thread);
   if (key && summaries.has(key)) return summaries.get(key);
   const run = thread.liveRun;
-  const stable = !thread.workflow && !thread.queuedTurns?.length &&
+  const stable = !thread.workflow && !run?.deliveryCheck && !thread.queuedTurns?.length &&
     (!run || (terminal(run.status) && Array.isArray(run.items)));
   refreshThread(thread);
   const summary = summarizeThread(thread);
@@ -1028,6 +1060,8 @@ function summarizeThread(thread) {
         updatedAt: thread.liveRun.updatedAt,
         completedAt: thread.liveRun.completedAt,
         waitingForSlot: thread.liveRun.status === "running" && !!thread.liveRun.waitingForSlot,
+        ...(thread.liveRun.deliveryCheck ? { checkingDelivery: true } : {}),
+        ...(thread.liveRun.startRejected === true ? { startRejected: true } : {}),
         checkedAt: thread.liveRun.checkedAt,
         lastProgressAt: thread.liveRun.lastProgressAt,
         error: thread.liveRun.error,
@@ -1281,8 +1315,9 @@ export function createServer({workdaySource, guard}={}) {
             new Promise((resolve) => setTimeout(resolve, BOOTSTRAP_UPSTREAM_TIMEOUT_MS)),
           ]);
         }
-        const store = readStore();
-        for (const thread of store.threads) refreshThread(thread);
+        const view = summaryView && readThreadView?.(summaries, refreshSummary);
+        const store = view || readStore();
+        if (!view) for (const thread of store.threads) refreshThread(thread);
         let bootstrapThreads = store.threads;
         if (summaryView) {
           let activeThreadId = null;
@@ -1309,8 +1344,9 @@ export function createServer({workdaySource, guard}={}) {
               activeThreadId = chosen?.id || null;
             }
           }
-          bootstrapThreads = store.threads.map((t) => {
-            if (activeThreadId && t.id === activeThreadId) {
+          bootstrapThreads = store.threads.map((row) => {
+            if (activeThreadId && row.id === activeThreadId) {
+              const t = view ? view.detail(row.id) : row;
               const allTurns = Array.isArray(t.turns) ? t.turns : [];
               const maxInitial = 30;
               const hasMoreTurns = allTurns.length > maxInitial;
@@ -1322,7 +1358,7 @@ export function createServer({workdaySource, guard}={}) {
                 turnsLoaded: true,
               };
             }
-            return summarizeThread(t);
+            return view ? row : summarizeThread(row);
           });
         }
         return sendJson(res, 200, {
@@ -1540,6 +1576,10 @@ export function createServer({workdaySource, guard}={}) {
             || !Number.isSafeInteger(offset) || offset < 0)) {
           return sendJson(res, 400, { error: "limit must be 1–200 and offset must be a nonnegative integer" });
         }
+        if (summaryView && readThreadView) {
+          const { threads } = readThreadView(summaries, refreshSummary, limit === null ? 0 : offset, limit);
+          return sendJson(res, 200, { threads });
+        }
         const store = readStore();
         const threads = limit === null ? store.threads : store.threads.slice(offset, offset + Number(limit));
         if (summaryView) return sendJson(res, 200, { threads: threads.map(refreshSummary) });
@@ -1730,13 +1770,13 @@ export function createServer({workdaySource, guard}={}) {
       const deliveryMatch = pathname.match(/^\/api\/threads\/([^/]+)\/delivery$/);
       if (deliveryMatch && req.method === "POST") {
         const body = await readJsonBody(req);
-        const store = readStore();
-        const thread = store.threads.find((t) => t.id === deliveryMatch[1]);
+        const {store, thread} = decisionSnapshot(deliveryMatch[1]);
         if (!thread) return sendJson(res, 404, { error: "Thread not found" });
         const result = reviewDelivery(thread, { id: body?.id, action: body?.action });
         if (!result.ok) return sendJson(res, result.status, { error: result.error });
+        if (result.replayed) return sendJson(res, 200, { thread, replayed: true });
         thread.updatedAt = new Date().toISOString();
-        saveThread(thread);
+        writeStore(store, { type: "thread.updated", payload: { thread } });
         return sendJson(res, 200, { thread });
       }
 
@@ -2039,10 +2079,22 @@ export function createServer({workdaySource, guard}={}) {
       const resumeMatch = pathname.match(/^\/api\/threads\/([^/]+)\/resume$/);
       if (resumeMatch && req.method === "POST") {
         const threadId = resumeMatch[1];
-        const store = readStore();
-        const thread = store.threads.find((t) => t.id === threadId);
+        // Finish the asynchronous read before comparing and writing the latest run.
+        const expected = (await readJsonBody(req))?.expectedRun;
+        let {store, thread} = decisionSnapshot(threadId);
+        if (thread?.liveRun?.turnId && !thread.workflow && expected && expected === recoveryKey(thread)) {
+          if (!await stoppedAtExecutor(thread)) {
+            return sendJson(res, 409, { error: "无法确认原任务已停止，请先核对执行结果" });
+          }
+          ({store, thread} = decisionSnapshot(threadId));
+        }
         if (!thread) return sendJson(res, 404, { error: "Thread not found" });
         if (thread.liveRun?.deliveryCheck) return sendJson(res, 409, { error: "交付核验中，请稍后再重置会话" });
+        if (!expected || recoveryKey(thread) !== expected || jobs.has(threadId) ||
+            stopSignals.has(threadId) || steering.has(threadId) || workflowWatchers.has(threadId) ||
+            refreshing.has(threadId)) {
+          return sendJson(res, 409, { error: "任务已变化或尚未确认，请刷新后核对本轮任务" });
+        }
         const prov = thread.liveRun?.provider || thread.activeProvider;
         if (prov) {
           if (thread.nativeSessions?.[prov]) delete thread.nativeSessions[prov];
@@ -2050,10 +2102,7 @@ export function createServer({workdaySource, guard}={}) {
         }
         thread.liveRun = null;
         thread.updatedAt = new Date().toISOString();
-        stopSignals.get(thread.id)?.abort();
-        stopSignals.delete(thread.id);
-        jobs.delete(thread.id);
-        saveThread(thread);
+        writeStore(store, { type: "thread.updated", payload: { thread } });
         return sendJson(res, 200, { thread, unlocked: true });
       }
 
