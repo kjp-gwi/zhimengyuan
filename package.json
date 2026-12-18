@@ -1,6 +1,6 @@
 {
   "name": "zhimengyuan",
-  "version": "3.1.14",
+  "version": "3.1.15",
   "private": true,
   "type": "module",
   "description": "Zhimengyuan Workspace WebUI (Claude, Antigravity, Codex)",
