@@ -302,7 +302,7 @@ export function initToday({api,selectThread,threadId,insertDraft,closeMenu,openI
   }
   let opened=false;
   function open(ev){
-    if(dlg.open)return;origin=prepareOpen?.() || ev?.currentTarget || document.activeElement;section="now";root.replaceChildren();data=null;
+    if(dlg.open)return;origin=(ev && prepareOpen?.()) || ev?.currentTarget || document.activeElement;section="now";root.replaceChildren();data=null;
     dlg.showModal();opened=true;fetchPage();
     startRefresh();
   }
