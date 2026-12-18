@@ -314,20 +314,43 @@ export function itemsProgressFingerprint(items = []) {
     `${i.id || ''}:${i.status || ''}:${(i.text || '').length}:${(i.output || '').length}:${Array.isArray(i.steps) ? i.steps.length : 0}`
   ).join(',');
 }
+async function readNativeTurn(run, executor, signal) {
+  const {threadId, turnId} = run;
+  const codex = run.provider === 'codex';
+  let checkedLive = false;
+  if (codex && run.status === 'running') {
+    // A paginated turn may lack items. Only use it to confirm the live
+    // projection is current. Always fetch the full turn for completion.
+    try {
+      const page = await rpc('thread/turns/list', {threadId, limit:1, sortDirection:'desc'}, 2000, signal);
+      const latest = page.data?.[0];
+      if (latest?.id === turnId && latest.status === 'inProgress') {
+        checkedLive = true;
+        const live = await rpc('host/thread/live', {threadId}, 2000, signal);
+        if (live.active && live.turn?.id === turnId && live.turn.status === 'inProgress' && live.turn.items?.length) {
+          return live.turn;
+        }
+      }
+    } catch { signal?.throwIfAborted(); } // Older executors only support thread/read.
+  }
+  const result = await rpc((codex ? '' : 'agent/') + 'thread/read', {executor,threadId,includeTurns:true}, 30000, signal);
+  const turn = result.thread?.turns?.find(t => t.id === turnId);
+  if (codex && !checkedLive && turn && !terminal(turn.status)) {
+    try {
+      const live = await rpc('host/thread/live', {threadId}, 2000, signal);
+      if (live.turn?.id === turnId && live.turn.items?.length) return {...turn, items:live.turn.items};
+    } catch { signal?.throwIfAborted(); }
+  }
+  return turn;
+}
+
 export async function recoverTurn(thread, { signal } = {}) {
   const run=thread.liveRun;
   if (!run?.turnId || (terminal(run.status) && Array.isArray(run.items))) return false;
   const executor=run.provider==='agy'?'antigravity':run.provider;
-  const result=await rpc((run.provider==='codex'?'':'agent/')+'thread/read',{executor,threadId:run.threadId,includeTurns:true}, 30000, signal);
-  const turn=result.thread?.turns?.find(t=>t.id===run.turnId);
+  const turn = await readNativeTurn(run, executor, signal);
   if (!turn) return false;
-  let items=turn.items;
-  if (run.provider==='codex' && !terminal(turn.status)) {
-    try {
-      const live=await rpc('host/thread/live',{threadId:run.threadId}, undefined, signal);
-      if (live.turn?.id===run.turnId && live.turn.items?.length) items=live.turn.items;
-    } catch { /* Native thread read remains the status authority. */ }
-  }
+  const items = turn.items;
   signal?.throwIfAborted();
   // Only an explicit scheduler operation can suspend the no-progress timer.
   // A quiet Claude turn without this marker is still subject to stall detection.
