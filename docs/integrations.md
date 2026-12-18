@@ -13,6 +13,10 @@ Set values in the local .env file and restart. Only configure trusted services. 
 
 Workbench accepts Bearer-authenticated POST requests to /api/rpc with JSON fields id, method and params, returning a JSON envelope such as `{"type":"rpc/result","result":{"data":[{"id":"example","isDefault":true}]}}` for a model list. A missing type or empty catalog prevents new model sessions. The client calls model/list, thread/start, turn/start, thread/read and optionally turn/steer or turn/interrupt. Claude and Antigravity use an agent/ prefix. See integrations/workbench-client.mjs and the runnable mock in scripts/integration.test.mjs. A generic chat completion URL will not implement this contract.
 
+WebUI 重启后，后台按原会话和任务编号继续查询运行中的任务，不重发指令。即使页面已关闭，完成的回复仍会保存，已排队的下一条任务按原规则执行。
+
+After a WebUI restart, the server watches bound running turns without resubmitting them or waiting for a browser. For Codex, an optional thread/turns/list request checks the newest turn before using matching host/thread/live progress. Missing or incompatible projections and all final replies use thread/read. Idle checks do not rewrite unchanged progress.
+
 ### Claude execution slots
 
 执行器可通过已有的工具事件报告调度状态。网页只在收到明确的等待信号时暂停无进展计时，取得执行位置后重新计时。排队仍计入执行器的总时限，停止操作仍然有效。
