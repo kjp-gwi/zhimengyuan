@@ -69,6 +69,10 @@ For reuse across sessions, configure each participating executor. The example be
 
 ### 电脑、平板和手机 · Desktop, tablet and phone
 
+手机从首页进入时先显示对话列表。打开指定对话链接、刷新详情或从后台返回时保留对应对话。链接失效时回到列表。电脑端仍默认选择最近更新的对话。
+
+On mobile, the home page opens the conversation list. Direct links, reloads and returning from the background keep the selected conversation. A missing conversation opens the list. Desktop still defaults to the most recently updated conversation.
+
 执梦园使用浏览器界面。电脑适合并排检查代码和终端输出，手机可从侧栏筛选运行中或待处理的任务，平板可以打开原会话继续提问。请让各端连接同一个工作台实例。分别安装的实例各自保存数据，不会自动合并。
 
 The browser UI adapts to the screen. Review diffs and terminal output on a desktop, filter running tasks on a phone, or continue the same thread on a tablet. Use one shared instance. Separate installations keep separate data stores.
