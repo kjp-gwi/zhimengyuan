@@ -83,3 +83,34 @@ test("mobile home never opens a cached conversation and valid links win on both 
     assert.equal(initialThreadId(threads, "w", "old", mobile), "old");
   }
 });
+
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createSqliteStore, initialize } from "../lib/sqlite-store.mjs";
+
+test("SQLite search respects workspace, revision, editing, and removal across connections", t => {
+  const dir = mkdtempSync(join(tmpdir(), "search-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, "store.sqlite");
+  const threads = ["a", "b"].map(id => ({ id, workspaceId: id, title: "中文", turns:
+    Array.from({ length: 55 }, (_, i) => ({ id: String(i), content: "旧ABC" })) }));
+  initialize(file, { threads, workspaces: [] });
+  const reader = createSqliteStore({ file });
+  const writer = createSqliteStore({ file });
+  t.after(() => { reader.close(); writer.close(); });
+  const options = { snapshotKey: reader.snapshotKey, workspaceId: "a" };
+  const lookup = q => searchThreads(reader.readStore().threads, q, options).results;
+  for (const q of ["旧", "abc", "中", "不存在"]) {
+    assert.deepEqual(lookup(q), searchThreads(threads, q, { workspaceId: "a" }).results);
+  }
+  const change = writer.readStore();
+  change.threads[0].turns[54].content = "新ABC";
+  writer.writeStore(change);
+  assert.equal(lookup("旧")[0].matchCount, 54);
+  assert.deepEqual(lookup("新")[0].matchedTurnIds, ["54"]);
+  const local = reader.readStore();
+  local.threads.shift();
+  reader.writeStore(local);
+  assert.deepEqual(lookup("旧"), []);
+});
