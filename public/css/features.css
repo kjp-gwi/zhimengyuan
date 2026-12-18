@@ -1701,7 +1701,7 @@ button, a { touch-action: manipulation; }
 /* Use the same controls and spacing as the conversation header. */
 .thread-status-filter {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   flex: none;
   gap: 4px;
   margin-block: 3px;
@@ -1725,9 +1725,12 @@ button, a { touch-action: manipulation; }
   font-variant-numeric: tabular-nums;
   font-size: var(--fs-micro);
 }
-/* Longer labels and the verified subtotal need a shared second baseline. */
-.thread-status-filter:lang(en) .status-pill-count::before,
-.thread-status-filter:has(.status-pill-verified:not([hidden])) .status-pill-count::before {
+.thread-status-filter .mini-chip-btn {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.thread-status-filter .status-pill-count::before {
   content: "";
   display: block;
 }
