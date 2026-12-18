@@ -45,8 +45,7 @@ body.has-wallpaper .main-pane::before {
 .msg-card {
   position: relative;
 }
-.composer-card::before,
-.quota-card::before {
+.composer-card::before {
   content: "";
   position: absolute;
   inset: 0;
@@ -60,8 +59,7 @@ body.has-wallpaper .main-pane::before {
   );
   transition: opacity 0.25s ease;
 }
-.composer-card:hover::before,
-.quota-card:hover::before {
+.composer-card:hover::before {
   opacity: 1;
 }
 
@@ -1094,7 +1092,7 @@ html[lang="en"] .brand-title { font-family: system-ui, sans-serif; font-size: 18
 .hud-particle-layer::backdrop { pointer-events: none; background: transparent; }
 .hud-star { position: absolute; width: 4px; height: 4px; border-radius: 1px; box-shadow: 0 0 7px currentColor; pointer-events: none; }
 /* An inset outline preserves each control's existing fill, icon and focus ring. */
-:where(button, [role="button"], [role="tab"], .filebtn, .qnav a, .thread-item, .wd-card, .template-card, .quick-start-card, .quick-start-chip, .quota-card, .quota-item, .zmy-card, .cards > *, .focusbox) {
+:where(button, [role="button"], [role="tab"], .filebtn, .qnav a, .thread-item, .wd-card, .template-card, .quick-start-card, .quick-start-chip, .quota-row, .zmy-card, .cards > *, .focusbox) {
   --hud-light: var(--accent-soft);
 }
 .is-hud-hover {

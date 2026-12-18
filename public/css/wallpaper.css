@@ -265,8 +265,7 @@ body.has-live-wallpaper::before {
 }
 
 button:active,
-.quota-card:active,
-.quota-item:active,
+.quota-row:active,
 .thread-item:active,
 .wallpaper-picker-item:active {
   transform: scale(0.965) !important;
@@ -712,7 +711,7 @@ select:focus-visible {
 /* Radius scale */
 .queued-badge, .steered-badge, .mount-badge { border-radius: var(--r-xs); }
 .icon-btn, .text-btn, .primary-mini-btn, .mini-chip-btn, .mode-tab, .compact-select, .md-copy, .attachment-chip,
-.thread-act-btn, .msg-act-btn, .composer-queue-btn, .run-recover-btn, .goal-stop-btn, .thread-item,
+.thread-act-btn, .msg-act-btn, .composer-queue-btn, .run-recover-btn, .goal-stop-btn, .thread-item, .quota-row, .quota-card-header,
 .composer-input, .palette-input-row input, .thread-rename-input, .goal-criteria-input, .ws-modal input[type="text"] { border-radius: var(--r-sm); }
 .msg-card, .md-code, .md-table, .workflow-preview, .run-progress, .composer-quote-bar, .msg-quote-ref, .entry-banner { border-radius: var(--r-md); }
 .composer-card, .ws-modal, .toast { border-radius: var(--r-lg); }
@@ -739,7 +738,13 @@ select:focus-visible {
 .send-btn:not(:disabled):hover, .primary-mini-btn:not(:disabled):hover { box-shadow: 0 4px 18px rgba(56, 189, 248, 0.36); filter: brightness(1.06); }
 
 /* Row hover feedback — consistent across lists */
-.thread-item:not(.active):hover, .palette-list li:hover, .quota-row:hover { background-color: var(--bg-hover); }
+.thread-item:not(.active):hover, .quota-row:hover { background: var(--bg-hover); }
+.palette-list li:hover { background-color: var(--bg-hover); }
+@media (hover: hover) and (pointer: fine) {
+  .quota-card-header,
+  .quota-dock-body,
+  .quota-row { margin-inline: -5px; padding-inline: 5px; }
+}
 
 /* Images in messages never overflow, load smoothly */
 .msg-body img { max-width: 100%; height: auto; border-radius: var(--r-sm); }

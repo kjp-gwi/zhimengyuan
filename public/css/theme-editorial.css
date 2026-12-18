@@ -473,7 +473,6 @@ body {
   .threads-section .section-label { display: none; }
   .threads-section .section-row { grid-area: 1 / 2; }
   .threads-section .section-row button,
-  .threads-section .thread-status-filter button,
   .threads-section .search-input {
     min-block-size: 32px;
     padding-block: 1px;
@@ -486,8 +485,20 @@ body {
   }
   .threads-section .search-input::placeholder { font-size: 13px; }
   .thread-status-filter, .thread-list { grid-column: 1 / -1; }
-  .thread-status-filter { margin-block: 0; }
-  .thread-status-filter .mini-chip-btn { line-height: 1.1; }
+  .thread-status-filter {
+    margin-block: 0;
+    gap: 2px;
+    grid-template-columns: repeat(5, minmax(40px, auto));
+  }
+  .threads-section .thread-status-filter button {
+    font-size: clamp(11px, 3.4vw, var(--fs-meta));
+    min-block-size: 24px;
+    padding: 1px 0;
+    line-height: 1.15;
+    border-radius: var(--r-xs);
+  }
+  .thread-status-filter .status-pill-count::before { display: none; }
+  .thread-status-filter .status-pill-verified { margin-inline-start: 1px; }
   /* An idle scroll control must not intercept taps on the text below it. */
   .scroll-rail:not(.active):not(:has(:focus-visible, .rail-badge:not([hidden]))) {
     opacity: 0;
