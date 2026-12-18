@@ -161,6 +161,7 @@ before(async () => {
       makeThread("queue"),
       makeThread("guide", {activeProvider: "codex", nativeSessions: {codex: "session-guide"}}),
       makeThread("follow"),
+      makeThread("follow-claude", {activeProvider:"claude",nativeSessions:{claude:"session-follow-claude"}}),
       makeThread("speed", { activeProvider: "codex", nativeSessions: { codex: "session-speed" } }),
       makeThread("undo", {
         liveRun: { status: "paused" },
@@ -976,26 +977,32 @@ test("steering a queued turn twice sends one RPC and returns its saved receipt",
   }
 });
 
-test("executor-queued followups are acknowledged once without claiming live steering", async () => {
-  const id = "follow";
-  await send(id, "current", "active");
-  const active = await waitFor(() => storedThread(id), t => t.liveRun?.status === "running");
-  try {
-    const q = (await send(id, "follow", "follow")).data.thread.queuedTurns[0];
-    const url = id + "/queue/" + q.id + "/steer";
-    for (let i = 0; i < 2; i++) {
-      const {data} = await request(url, "POST");
-      assert.equal(data.executorQueued, true);
-      assert.ok(!data.steered);
+for (const id of ["follow", "follow-claude"]) {
+  test(id + ": prioritize locally, run each follow-up exactly once and keep its reply", async () => {
+    const runs = () => nativeTurns.filter(t => t.threadId === "session-" + id);
+    await send(id, "current", "active");
+    await waitFor(() => storedThread(id), t => t.liveRun?.status === "running");
+    try {
+      await send(id, "first", "first");
+      const q = (await send(id, "second", "second")).data.thread.queuedTurns[1];
+      const url = id + "/queue/" + q.id + "/steer";
+      for (let i = 0; i < 2; i++) {
+        const {data} = await request(url, "POST");
+        assert.equal(data.prioritized, true);
+        assert.deepEqual(data.thread.queuedTurns.map(t => t.content), ["second", "first"]);
+      }
+      assert.equal(steerCalls.filter(c => c.threadId === "session-" + id).length, 0);
+      complete(runs()[0]);
+      for (const [index, text] of [[1, "second"], [2, "first"]]) {
+        const turn = await waitFor(() => runs()[index], Boolean);
+        assert.ok(turn.input.endsWith(text));
+        complete(turn);
+      }
+      const final = await waitFor(() => storedThread(id), t => t.liveRun.status === "completed" && !t.queuedTurns.length);
+      assert.equal(runs().length, 3);
+      assert.deepEqual(final.turns.filter(t => t.role === "assistant").map(t => t.id), runs().map(t => t.id));
+    } finally {
+      for (const turn of runs()) complete(turn);
     }
-    assert.equal(steerCalls.filter(c => c.threadId === "session-follow").length, 1);
-    const t = await storedThread(id);
-    assert.equal(t.queuedTurns.length, 0);
-    assert.equal(t.turns.at(-1).executorQueued, true);
-    assert.ok(!t.liveRun.steeredItems?.length);
-  } finally {
-    complete(nativeTurns.find(t => t.id === active.liveRun.turnId));
-  }
-  const final = await waitFor(() => storedThread(id), t => t.liveRun.status === "completed");
-  assert.equal(final.turns.filter(t => t.executorQueued).length, 1);
-});
+  });
+}
