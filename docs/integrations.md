@@ -13,6 +13,12 @@ Set values in the local .env file and restart. Only configure trusted services. 
 
 Workbench accepts Bearer-authenticated POST requests to /api/rpc with JSON fields id, method and params, returning a JSON envelope such as `{"type":"rpc/result","result":{"data":[{"id":"example","isDefault":true}]}}` for a model list. A missing type or empty catalog prevents new model sessions. The client calls model/list, thread/start, turn/start, thread/read and optionally turn/steer or turn/interrupt. Claude and Antigravity use an agent/ prefix. See integrations/workbench-client.mjs and the runnable mock in scripts/integration.test.mjs. A generic chat completion URL will not implement this contract.
 
+### Claude execution slots
+
+执行器可通过已有的工具事件报告调度状态。网页只在收到明确的等待信号时暂停无进展计时，取得执行位置后重新计时。排队仍计入执行器的总时限，停止操作仍然有效。
+
+A Claude runner may report slot acquisition through the existing stream-json tool lifecycle. Use a unique `AcquireExecutionSlot` operation with ID `runner-slot:job-` followed by 12 lowercase hex digits. Publish it before waiting and close it before starting the CLI. The adapter projects this as a `dynamicToolCall` with `nativeToolCallId`. Only `inProgress` pauses the stall timer. On release, the normal stall window starts afresh. Report acquisition failures as a failed operation with `queue_timeout`, `cancelled` or `worker_error`. The runner retains its overall deadline. Executors without this signal retain ordinary stall protection.
+
 ### Steering queued messages
 
 删除后，输入框只显示仍在排队的任务。要找回误删的内容，在原对话打开「快速跳转」→「恢复排队任务」，搜索并确认恢复。对话空闲时，普通任务会立即执行。待核对的引导仍会暂停。
