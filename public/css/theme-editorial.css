@@ -406,18 +406,18 @@ body {
   .main-pane {
     height: var(--vv-height, 100dvh);
   }
-  /* Put time and actions beside the author, leaving the full width for text. */
+  /* Keep the footer below the message and any attachments appended later. */
   .msg-card:has(> .msg-footer .row-more) {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    row-gap: 2px;
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 3px;
   }
-  .msg-card > :not(.msg-header, .msg-footer) { grid-column: 1 / -1; min-width: 0; }
+  .msg-card > :not(.msg-header, .msg-footer) { min-width: 0; }
   .msg-header { margin: 0; overflow-wrap: anywhere; }
   .msg-footer {
-    grid-area: 1 / 2;
+    order: 1;
     margin: 0;
+    margin-block-end: -6px;
     padding: 0;
     border: none;
     gap: 2px;
@@ -441,9 +441,7 @@ body {
   }
   .row-more:active { background: var(--accent-soft); }
   .msg-card.user > .msg-header { color: var(--accent); font-weight: 600; }
-  .msg-card > .msg-header { padding-right: 5px; }
-  .msg-footer .row-more { margin-right: -9px; }
-  .msg-footer .row-more::after { content: ""; position: absolute; inset: -8px 0 -12px; }
+  .msg-footer .row-more { margin-inline-end: -9px; min-block-size: 44px; }
   .thread-item { position: relative; }
   .thread-item .row-more {
     position: absolute;
