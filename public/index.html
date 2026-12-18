@@ -109,7 +109,8 @@
           <div id="thread-status-filter" class="thread-status-filter" role="tablist" aria-label="对话状态筛选">
             <button type="button" class="mini-chip-btn is-active" data-status-filter="all" role="tab" aria-selected="true">全部 <span class="status-pill-count" data-count-for="all">0</span></button>
             <button type="button" class="mini-chip-btn" data-status-filter="running" role="tab" aria-selected="false">运行中 <span class="status-pill-count" data-count-for="running">0</span></button>
-            <button type="button" class="mini-chip-btn" data-status-filter="attention" role="tab" aria-selected="false" data-tooltip="失败、中断、结果未知、待核验、已退回或有未读结果">待处理 <span class="status-pill-count" data-count-for="attention">0</span></button>
+            <button type="button" class="mini-chip-btn" data-status-filter="attention" role="tab" aria-selected="false" data-tooltip="失败、中断、暂停、等待输入、结果未知、待核验或已退回">待处理 <span class="status-pill-count" data-count-for="attention">0</span></button>
+            <button type="button" class="mini-chip-btn" data-status-filter="unread" role="tab" aria-selected="false" data-tooltip="仅显示尚未查看的回复，打开后清除未读标记">未读 <span class="status-pill-count" data-count-for="unread">0</span></button>
             <button type="button" class="mini-chip-btn" data-status-filter="done" role="tab" aria-selected="false" data-tooltip="已结束：单轮结束、手动确认收件与验收通过；✓ 为验收通过数">已结束 <span class="status-pill-count" data-count-for="done">0</span><span class="status-pill-verified" data-count-for="verified" hidden></span></button>
           </div>
           <div id="thread-list" class="thread-list" role="list">

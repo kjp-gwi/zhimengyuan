@@ -1,3 +1,4 @@
+import { recoveryKey, recoveryText, acceptsRecovery, canRefillRecovery } from "./js/recovery.js";
 import { createWindowReader } from "./js/event-window.js";
 import { createReceipts, draftUnchanged, receiptState } from "./js/submission-receipts.js";
 import { initI18n, t, getLocale } from "./js/i18n.js";
@@ -661,10 +662,11 @@ function renderThreads() {
     unread: state.unreadThreadIds,
     prevBusy: state.prevBusyThreadIds,
     activeId: state.activeThreadId,
-    isBusy: (run) => runIsBusy(run) && run.status !== "unknown",
+    isBusy: (run) => matchesStatusFilter({ liveRun: run }, "running"),
   });
   const statusCounts = countThreadStatuses(wsThreads, state.unreadThreadIds);
-  const verifiedCount = countVerifiedThreads(wsThreads, state.unreadThreadIds);
+  statusCounts.unread = wsThreads.filter(t => !t.archived && state.unreadThreadIds.has(t.id)).length;
+  const verifiedCount = countVerifiedThreads(wsThreads);
   const filterBar = $("thread-status-filter");
   if (filterBar) {
     for (const btn of filterBar.querySelectorAll("[data-status-filter]")) {
@@ -686,7 +688,7 @@ function renderThreads() {
   const filtered = sortSearchMatches(
     state.threads.filter((t) => !t.archived && matchesQuery(t) && matchesStatusFilter(t, state.threadStatusFilter, state.unreadThreadIds)),
   );
-  const archived = sortSearchMatches(state.threads.filter((t) => t.archived && matchesQuery(t)));
+  const archived = state.threadStatusFilter === "unread" ? [] : sortSearchMatches(state.threads.filter((t) => t.archived && matchesQuery(t)));
   renderCompareGroupBar();
 
   // Index existing DOM nodes by thread id so running animations & focus never reset on poll/SSE.
@@ -696,7 +698,7 @@ function renderThreads() {
   }
 
   const syncThreadItem = (thread, isArchived = false) => {
-    const isRunning = runIsBusy(thread.liveRun) && thread.liveRun?.status !== "unknown";
+    const isRunning = matchesStatusFilter(thread, "running");
     const activeProv = (isRunning ? thread.liveRun?.provider : null) || thread.activeProvider;
     const providerKey = ["claude", "codex"].includes(activeProv) ? activeProv : "agy";
     const completedTime = formatTime(lastTaskCompletedAt(thread));
@@ -892,7 +894,7 @@ function renderThreads() {
     }
 
     // Delivery / review state tag — distinguishes 单轮结束 from 验收通过 at a glance.
-    const tagStatus = waitingForSlot(thread.liveRun) ? "queued" : ["review", "rejected", "verified", "confirmed", "interrupted", "unknown"].includes(listStatus) ? listStatus : "";
+    const tagStatus = waitingForSlot(thread.liveRun) ? "queued" : ["review", "rejected", "verified", "confirmed", "interrupted", "unknown", "paused", "checking", "waiting", "failed"].includes(listStatus) ? listStatus : "";
     let stateTag = item.querySelector(".thread-state-tag");
     if (tagStatus) {
       if (!stateTag) {
@@ -2469,6 +2471,7 @@ function currentDraftKey() {
   return state.activeThreadId || "__draft__";
 }
 function saveCurrentDraft() {
+  composerRevision++;
   const el = $("composer-input");
   if (!el) return;
   draftsByThread.set(currentDraftKey(), el.value);
@@ -2604,7 +2607,9 @@ function scheduleRecentThreadPrefetch() {
 }
 
 // A reload must follow the current chat even after creating a draft or switching workflows.
+let composerRevision = 0;
 function activateThread(threadId, syncDesktop = false) {
+  composerRevision++;
   state.activeThreadId = threadId;
   if (!syncDesktop && !isMobileViewport()) return;
   const url = new URL(window.location.href);
@@ -2777,7 +2782,7 @@ function formatRunError(raw) {
   if (!s) return '';
   if (/aborted due to timeout/i.test(s)) return '执行器启动超时，请稍后重试或切换模型';
   if (/Authentication required/i.test(s)) return '执行器鉴权失效，请检查登录状态或重新认证';
-  if (/unfinished or unknown task|Execution outcome unknown/i.test(s)) return '上次任务状态未确认，点击「解锁并继续」即可恢复对话';
+  if (/unfinished or unknown task|Execution outcome unknown/i.test(s)) return '请先核对上次任务结果，避免重复执行';
   if (/Unsupported native AGY configuration|Native AGY configuration value unavailable/i.test(s)) return '当前模型配置暂不可用，请切换模型或思考强度后重试';
   return s.slice(0, 250);
 }
@@ -2788,18 +2793,20 @@ function updateRunStatus() {
   let text=submitting?'正在准备发送，尚未确认送达…':'';
   if(pendingSubmission && pendingSubmission.threadId===thread?.id)text=pendingSubmission.uncertain?'正在核对消息和排队任务，请勿重复发送':'正在发送，尚未确认送达…';
   else if(run) {
-    const labels={starting:'',running:waitingForSlot(run)?'Claude 排队中，空闲后自动开始':'',unknown:'连接暂时中断 · 结果待核对',completed:'本轮已结束（未验收）',failed:'执行失败',interrupted:'已中断'};
+    const labels={paused:STATUS_LABELS.paused,waiting:STATUS_LABELS.waiting,starting:'',running:waitingForSlot(run)?'Claude 排队中，空闲后自动开始':'',unknown:'连接暂时中断 · 结果待核对',completed:'本轮已结束（未验收）',failed:'执行失败',interrupted:'已中断'};
     text=run.connectionError?'状态同步暂时中断，正在重新连接；任务不会重复提交':(run.status in labels?labels[run.status]:'正在核对任务状态');
+    if (run.deliveryCheck || run.checkingDelivery) text = STATUS_LABELS.checking;
     if(run.error)text+=' · '+formatRunError(run.error);
     if(thread?.id && ['starting','running','completed','failed','interrupted','unknown'].includes(run.status)) text+=' · 对话 '+thread.id;
     if(run.turnId && (text || ['starting','running','completed'].includes(run.status)))text+=' · 任务 '+run.turnId.slice(-12);
     text=text.replace(/^ · /,'');
   }
-  const canRecover=Boolean(!pendingSubmission && thread?.id && run && ['failed','interrupted','unknown'].includes(run.status));
+  const expected = !submitting && !pendingSubmission && recoveryKey(thread);
+  const canRecover = Boolean(expected);
   const canUnlockPending=Boolean(pendingSubmission?.uncertain && pendingSubmission.threadId===thread?.id);
-  const lastUserTurn=canRecover ? [...(thread?.turns||[])].reverse().find(t=>t.role==='user' && t.content) : null;
-  const canRefill=Boolean(canRecover && run?.status==='failed' && lastUserTurn);
-  const nextKey=`${text}|${canRecover}|${canRefill}|${canUnlockPending}|${pendingSubmission?.requestId || ""}`;
+  const refillText = canRecover && recoveryText(thread);
+  const canRefill = Boolean(refillText);
+  const nextKey=`${text}|${expected}|${canRefill}|${canUnlockPending}|${pendingSubmission?.requestId || ""}`;
   if(status.dataset.renderKey!==nextKey){
     status.dataset.renderKey=nextKey;
     status.replaceChildren();
@@ -2837,16 +2844,16 @@ function updateRunStatus() {
       btn.className='run-recover-btn';
       btn.textContent='解锁并继续';
       btn.dataset.tooltip='重置卡住的执行会话句柄，恢复继续对话';
-      btn.addEventListener('click',()=>void recoverFailedThread(thread.id));
+      btn.addEventListener('click',()=>void recoverFailedThread(thread.id, expected));
       status.appendChild(btn);
     }
     if(canRefill){
       const retryBtn=document.createElement('button');
       retryBtn.type='button';
       retryBtn.className='run-recover-btn';
-      retryBtn.textContent='回填重发';
+      retryBtn.textContent='解锁并回填';
       retryBtn.dataset.tooltip='解锁会话并将上一条消息回填到输入框';
-      retryBtn.addEventListener('click',()=>void recoverFailedThread(thread.id, lastUserTurn.content));
+      retryBtn.addEventListener('click',()=>void recoverFailedThread(thread.id, expected, refillText));
       status.appendChild(retryBtn);
     }
   }
@@ -2875,22 +2882,35 @@ function updateRunStatus() {
     sendBtn.dataset.mode='send';
   }
 }
-async function recoverFailedThread(threadId, refillText = null) {
+async function recoverFailedThread(threadId, expectedRun, refillText = "") {
+  const draft = () => {
+    const input = $("composer-input");
+    return { threadId: state.activeThreadId, revision: composerRevision, input,
+      empty: input?.value === "" && !currentAttachments().length && !state.quotedTurn };
+  };
+  const before = draft();
+  const blocked = () => submitting || receipts.get(threadId) || state.activeThreadId !== threadId;
+  if (blocked() || recoveryKey(activeThread()) !== expectedRun) return;
   try {
-    const res=await api(`/api/threads/${encodeURIComponent(threadId)}/resume`,{method:'POST'});
-    if(res.thread) replaceThread(res.thread);
+    const res = await api(`/api/threads/${encodeURIComponent(threadId)}/resume`, {
+      method: "POST", body: JSON.stringify({ expectedRun }),
+    });
+    if (blocked() || !res.unlocked || !acceptsRecovery(activeThread(), res.thread, expectedRun)) return;
+    replaceThread(res.thread);
     renderThreads();
     renderMessages();
     updateRunStatus();
-    const input=$("composer-input");
-    if(refillText && input && !input.value.trim()){
-      input.value=refillText;
-      input.dispatchEvent(new Event('input',{bubbles:true}));
+    if (before.revision !== composerRevision || blocked() || activeThread()?.liveRun) return;
+    if (refillText && canRefillRecovery(before, draft())) {
+      const { input } = before;
+      input.value = refillText;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.focus();
     }
-    input?.focus();
-    showToast('已解锁对话，可继续发送消息');
-  } catch(err) {
-    showToast(`解锁失败: ${err.message}`);
+    showToast("已解锁对话，可继续发送消息");
+  } catch (err) {
+    if (!blocked()) showToast(err.status >= 400 && err.status < 500
+      ? err.message : "解锁结果未知，请刷新核对，勿重复发送");
   }
 }
 
@@ -4372,7 +4392,7 @@ function renderCompareGroupBar(thread = activeThread()) {
   bar.innerHTML = `<span class="compare-group-label">⚡ ${label}</span>` + siblings.map((s) => {
     const active = s.id === thread.id;
     const status = classifyThreadStatus(s, state.unreadThreadIds);
-    const statusIcon = status === "running" ? "⏳" : status === "verified" ? "✅" : isAttentionStatus(status) ? "⚠️" : status === "idle" ? "○" : "☑️";
+    const statusIcon = ["running","checking"].includes(status) ? "⏳" : status === "verified" ? "✅" : isAttentionStatus(status) ? "⚠️" : status === "idle" ? "○" : "☑️";
     const wtTag = s.worktreeBranch ? ` · ${escHtml(s.worktreeBranch.split("/").pop())}` : "";
     return `<button type="button" class="compare-tab ${active ? "is-active" : ""}" data-compare-thread-id="${escHtml(s.id)}">${statusIcon} ${escHtml(providerShortLabel(s.activeProvider))}${wtTag}</button>`;
   }).join("");
