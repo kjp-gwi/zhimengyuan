@@ -2,7 +2,7 @@
 const motion = () => !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const fine = () => window.matchMedia('(hover: hover) and (pointer: fine)').matches;
 const controls = 'button:not(:disabled), [role="button"]:not([aria-disabled="true"]), [role="tab"], .rail-btn, .filebtn, .qnav a';
-const surfaces = `${controls}, .composer-card, .quota-card, .quota-item, .thread-item, .wd-card, .quick-start-card, .quick-start-chip, .template-card, .zmy-card, .cards > *, .focusbox`;
+const surfaces = `${controls}, .composer-card, .quota-row, .thread-item, .wd-card, .quick-start-card, .quick-start-chip, .template-card, .zmy-card, .cards > *, .focusbox`;
 let initialized = false, active = null, pending = null, frame = 0, layer;
 const particles = new Set();
 const presses = new Set();

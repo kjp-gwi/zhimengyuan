@@ -4,12 +4,12 @@ export function initPowerInteractions({ state, switchProvider, applyLayoutStates
   const prefersReduced = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
   const isFinePointer = window.matchMedia?.("(pointer: fine)")?.matches;
 
-  // 1. Subtle GPU-friendly spotlight sheen on .composer-card & .quota-card
+  // 1. Subtle GPU-friendly spotlight sheen on .composer-card
   if (isFinePointer && !prefersReduced) {
     let rafId = 0;
     let lastEvent = null;
     document.addEventListener("pointermove", (e) => {
-      const target = e.target?.closest?.(".composer-card, .quota-card");
+      const target = e.target?.closest?.(".composer-card");
       if (!target) return;
       lastEvent = { target, x: e.clientX, y: e.clientY };
       if (rafId) return;
