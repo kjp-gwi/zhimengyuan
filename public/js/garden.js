@@ -78,6 +78,14 @@ export function buildDeliveryActionRequest(threadId, delivery, action) {
   };
 }
 
+function isDeliveryReceipt(thread, threadId, deliveryId, action) {
+  const d = thread?.delivery;
+  return thread?.id === threadId && d?.id === deliveryId &&
+    d.status === (action === "confirm" ? "confirmed" : "rejected") &&
+    d.reviewedBy === "user" && d.independentlyVerified === false && d.releaseAuthorized === false &&
+    typeof d.reviewedAt === "string" && Number.isFinite(Date.parse(d.reviewedAt));
+}
+
 export const CONSULT_TIMEOUT_MS = 280000;
 
 /** Body carries only requestId + protectedTime — never transcript/draft text. */
@@ -397,6 +405,7 @@ export function createGarden(deps) {
       deliveryNodes.set(thread.id, host);
     }
     host.dataset.threadId = thread.id;
+    host.dataset.deliveryId = view.id;
     const prevStatus = announced.get(thread.id);
     if (prevStatus && prevStatus !== view.status) announce(`交付状态：${view.label}`);
     announced.set(thread.id, view.status);
@@ -454,32 +463,56 @@ export function createGarden(deps) {
     if (act !== "delivery-confirm" && act !== "delivery-reject") return;
     const thread = deps.getThread(threadId);
     const delivery = thread?.delivery;
-    if (!delivery?.id || delivery.status !== "pending") return;
+    if (!delivery?.id || delivery.id !== host.dataset.deliveryId || delivery.status !== "pending") return;
+    const deliveryId = delivery.id;
     const action = act === "delivery-confirm" ? "confirm" : "reject";
     const ok = await deps.confirm(action === "confirm"
       ? { title: "确认收件", message: "确认你已查看这次交付？", detail: "手动确认收件只记录你已收到，不会触发机器核验，不代表已验收，也不代表已发布上线。", confirmText: "确认收件", tone: "primary" }
       : { title: "退回修改", message: "把这次交付标记为退回？", detail: "退回后对话会显示为待处理，可在输入框补充退回原因继续推进。", confirmText: "退回", tone: "warning" });
-    if (!ok) return;
-    if (deliveryBusy.has(threadId)) return;
+    if (!ok || deliveryBusy.has(threadId)) return;
+    const current = () => deps.getThread(threadId);
+    const sameItem = t => t?.id === threadId && t.delivery?.id === deliveryId;
+    const matches = t => isDeliveryReceipt(t, threadId, deliveryId, action);
+    const changed = "交付内容已更新，请重新查看";
+    const before = current();
+    if (!sameItem(before) || before.delivery.status !== "pending") return deps.showToast(changed);
+    const previousUpdate = before.updatedAt;
+    const { url, body } = buildDeliveryActionRequest(threadId, before.delivery, action);
     deliveryBusy.set(threadId, action);
     deps.applyThread(null, threadId);
+    let response, failure;
     try {
-      const { url, body } = buildDeliveryActionRequest(threadId, delivery, action);
-      const res = await deps.api(url, { method: "POST", body });
-      deliveryBusy.delete(threadId);
-      if (res?.thread?.id === threadId) deps.applyThread(res.thread);
-      else deps.applyThread(null, threadId);
-      deps.showToast(action === "confirm" ? "已确认收件（未验收、未发布）" : "已退回，可在输入框补充原因");
-    } catch (err) {
-      deliveryBusy.delete(threadId);
-      deps.applyThread(null, threadId);
-      if (err?.status === 409) {
-        deps.showToast("交付内容已更新，已为你刷新，请重新查看");
-        void deps.reloadThread(threadId);
-      } else {
-        deps.showToast(`操作失败：${err?.message || "未知错误"}`);
+      try {
+        response = (await deps.api(url, { method: "POST", body }))?.thread;
+      } catch (error) {
+        if (error?.status >= 400 && error.status < 500 && ![408, 409].includes(error.status)) {
+          failure = "操作未提交：" + error.message;
+        }
       }
+      // A lost or incomplete response is not a rejection. Read once, never repost.
+      if (!failure && !matches(response) && sameItem(current()) && !matches(current())) {
+        response = (await deps.api("/api/threads/" + encodeURIComponent(threadId)))?.thread;
+      }
+    } catch {
+      response = null;
+    } finally {
+      deliveryBusy.delete(threadId);
     }
+    const latest = current();
+    // Never overwrite a newer conversation snapshot with an older POST or GET.
+    const canApply = latest === before && latest.updatedAt === previousUpdate &&
+      sameItem(latest) && latest.delivery.status === "pending";
+    const opposite = isDeliveryReceipt(response, threadId, deliveryId, action === "confirm" ? "reject" : "confirm");
+    const apply = canApply && (matches(response) || opposite);
+    deps.applyThread(apply ? response : null, threadId);
+    if (!sameItem(latest)) return deps.showToast(changed);
+    if (!matches(latest) && !(apply && matches(response))) {
+      if (failure) return deps.showToast(failure);
+      if (opposite || latest.delivery.status !== "pending" ||
+          (response?.id === threadId && response.delivery?.id !== deliveryId)) return deps.showToast(changed);
+      return deps.showToast("尚未核对到本次操作的回执，请刷新查看交付状态");
+    }
+    deps.showToast(action === "confirm" ? "已确认收件（未验收、未发布）" : "已退回，可在输入框补充原因");
   }
 
   /* ── 对话内三方复核卡片（刷新后从 thread.consultation 恢复） ── */

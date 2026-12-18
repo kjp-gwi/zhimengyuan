@@ -55,6 +55,7 @@ export function initToday({api,selectThread,threadId,insertDraft,closeMenu,openI
       if(payload?.action==="schedule" && dlg.open)root.querySelector(".wd-schedule button[type=submit]")?.focus();
     }
   }
+  let decisionLimit=3;
   function showAll(){
     const {stats,outcomes,focus,threads,jobs}=data;
     const head=el("div",null,"wd-counts");
@@ -77,7 +78,26 @@ export function initToday({api,selectThread,threadId,insertDraft,closeMenu,openI
     root.append(el("h3","交付与决策"));
     root.append(el("p","最近交付中，机器核验 "+outcomes.machineVerified+" 项，仅人工收件 "+outcomes.manualOnly+" 项。发布和业务完成需按原系统取证。"));
     if(!focus.length)root.append(el("p","当前未归档对话暂无待决定提示。"));
-    for(const a of focus)card(a.title,a.reason,false,root,true).append(button("打开原对话",()=>visit(a.threadId)));
+    const decisions=el("div");
+    root.append(decisions);
+    let shown=0;
+    function appendDecisions(){
+      for(const a of focus.slice(shown,decisionLimit)){
+        card(a.title,a.reason,false,decisions,true).append(button("打开原对话",()=>visit(a.threadId)));
+        shown++;
+      }
+    }
+    appendDecisions();
+    if(shown<focus.length){
+      const more=button("查看更多决策",()=>{
+        const start=shown;
+        decisionLimit+=10;
+        appendDecisions();
+        if(shown===focus.length) more.remove();
+        decisions.children[start]?.querySelector("button")?.focus();
+      });
+      root.append(more);
+    }
     root.append(el("h3","执行与异常"));
     const active=threads.filter(x=>["running","unknown","paused"].includes(x.state));
     for(const t of active)card(t.title,null,t.state==="unknown",root,true).append(el("p",label[t.state]),button("查看原任务",()=>visit(t.id)));
@@ -302,7 +322,7 @@ export function initToday({api,selectThread,threadId,insertDraft,closeMenu,openI
   }
   let opened=false;
   function open(ev){
-    if(dlg.open)return;origin=(ev && prepareOpen?.()) || ev?.currentTarget || document.activeElement;section="now";root.replaceChildren();data=null;
+    if(dlg.open)return;origin=(ev && prepareOpen?.()) || ev?.currentTarget || document.activeElement;section="now";decisionLimit=3;root.replaceChildren();data=null;
     dlg.showModal();opened=true;fetchPage();
     startRefresh();
   }

@@ -7,7 +7,9 @@
  *   failed       — 执行失败
  *   interrupted  — 已中断（不是成功）
  *   unknown      — 结果未知，待核对（不是成功）
- *   waiting      — 等待输入 / 有未读结果
+ *   waiting      — 等待输入
+ *   paused       — 已暂停，保留原任务
+ *   checking     — 正在核验交付
  *   review       — 交付待核验 或 目标 pending_review
  *   rejected     — 交付被退回
  *   verified     — 交付核验通过
@@ -15,14 +17,14 @@
  *   done         — 单轮已结束（尚未验收）
  *   idle         — 空对话
  *
- * Filter keys stay backward compatible: all / running / attention / done.
+ * Unread is an independent filter. Opening a thread cannot change its outcome.
  * "done" 只包含真正结束的对话（单轮结束、手动确认、验收通过），
  * 中断、未知、待核验、退回一律进入 attention。
  */
 
 const RUNNING_RUN = new Set(["starting", "running", "inProgress"]);
 const FAILED_RUN = new Set(["failed", "error"]);
-const ATTENTION = new Set(["waiting", "failed", "interrupted", "unknown", "review", "rejected"]);
+const ATTENTION = new Set(["paused", "waiting", "failed", "interrupted", "unknown", "review", "rejected"]);
 const DONE = new Set(["done", "verified", "confirmed"]);
 
 /** Turn count that never lets a summary payload (turns: []) hide a real turnCount. */
@@ -37,16 +39,17 @@ export function deliveryStatus(thread) {
   return s === "pending" || s === "verified" || s === "rejected" || s === "confirmed" ? s : "";
 }
 
-export function classifyThreadStatus(thread, unreadSet = null) {
+export function classifyThreadStatus(thread) {
   if (!thread || typeof thread !== "object") return "idle";
   const lr = thread.liveRun;
   const runStatus = lr && typeof lr.status === "string" ? lr.status : "";
+  if (lr?.deliveryCheck || lr?.checkingDelivery) return "checking";
   if (RUNNING_RUN.has(runStatus)) return "running";
+  if (runStatus === "paused") return "paused";
   if (FAILED_RUN.has(runStatus)) return "failed";
   if (runStatus === "interrupted") return "interrupted";
   if (runStatus === "unknown") return "unknown";
   if (runStatus === "waiting") return "waiting";
-  if (unreadSet && unreadSet.has(thread.id)) return "waiting";
   const delivery = deliveryStatus(thread);
   if (delivery === "pending") return "review";
   if (delivery === "rejected") return "rejected";
@@ -68,7 +71,8 @@ export function isDoneStatus(status) {
 export function matchesStatusFilter(thread, filter, unreadSet = null) {
   if (!filter || filter === "all") return true;
   const status = classifyThreadStatus(thread, unreadSet);
-  if (filter === "running") return status === "running";
+  if (filter === "unread") return !!unreadSet?.has(thread?.id);
+  if (filter === "running") return status === "running" || status === "checking";
   if (filter === "attention") return ATTENTION.has(status);
   if (filter === "done") return DONE.has(status);
   if (filter === "verified") return status === "verified";
@@ -81,7 +85,7 @@ export function countThreadStatuses(threads, unreadSet = null) {
     if (!t || t.archived) continue;
     counts.all += 1;
     const status = classifyThreadStatus(t, unreadSet);
-    if (status === "running") counts.running += 1;
+    if (status === "running" || status === "checking") counts.running += 1;
     else if (ATTENTION.has(status)) counts.attention += 1;
     else if (DONE.has(status)) counts.done += 1;
   }
@@ -123,7 +127,9 @@ export const STATUS_LABELS = {
   failed: "执行失败",
   interrupted: "已中断",
   unknown: "结果未知",
-  waiting: "待查看",
+  waiting: "等待输入",
+  checking: "核验中",
+  paused: "已暂停",
   review: "待核验",
   rejected: "已退回",
   verified: "验收通过",
