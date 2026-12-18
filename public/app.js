@@ -1405,7 +1405,7 @@ function renderMessages() {
     desiredNodes.push(loadMoreBtn);
   }
   for (const turn of turns) {
-    const cacheKey = `${turn.id || turn.createdAt || ""}|${turn.role}|${(turn.content || "").length}|${Boolean(turn.steered)}|${(turn.attachments || []).length}`;
+    const cacheKey = `${turn.id || turn.createdAt || ""}|${turn.role}|${(turn.content || "").length}|${Boolean(turn.steered)}|${turn.followupStatus || ""}|${(turn.attachments || []).length}`;
     const cachedNode = nodeCache.get(cacheKey);
     if (cachedNode) {
       cachedNode.classList.remove("msg-enter");
@@ -1429,7 +1429,7 @@ function renderMessages() {
     const roleLabel = effort ? `${roleName} · ${effort}` : roleName;
     card.innerHTML = `
       <div class="msg-header">
-        <span>${escHtml(roleName)}${effort ? ` · <span>${escHtml(effort)}</span>` : ""}${requestedFast ? " · <span>已请求快速</span>" : ""}${turn.steered ? ' <span class="steered-badge">⚡ 已实时引导注入</span>' : turn.executorQueued ? ' <span class="queued-badge">执行器已排队</span>' : ""}</span>
+        <span>${escHtml(roleName)}${effort ? ` · <span>${escHtml(effort)}</span>` : ""}${requestedFast ? " · <span>已请求快速</span>" : ""}${turn.steered ? ' <span class="steered-badge">⚡ 已实时引导注入</span>' : turn.executorQueued ? ` <span class="queued-badge">${followupLabel(turn.followupStatus)}</span>` : ""}</span>
       </div>
       <div class="msg-body" data-i18n-ignore></div>
       <div class="msg-footer">
@@ -1604,6 +1604,9 @@ function renderMessages() {
       qHeader.className = "msg-header";
       const label = qItem.steerUncertain ? (pendingSteers.get(thread.id) === qItem.id ? "引导中…" : "引导待核对") : `排队中 #${qIdx + 1}`;
       qHeader.innerHTML = `<span>你 · <span class="queued-badge">${label}</span></span>`;
+      if (supportsLiveSteering(thread) && (!qItem.steerUncertain || pendingSteers.get(thread.id) === qItem.id)) {
+        qHeader.append(queueAction(thread, qItem, qIdx, true));
+      }
       const qBody = document.createElement("div");
       qBody.className = "msg-body";
       qBody.textContent = qItem.content || "";
@@ -1636,6 +1639,34 @@ function renderMessages() {
 
 const pendingSteers = new Map();
 
+function followupLabel(status) {
+  return ({inProgress: "追加执行中", completed: "追加已完成", failed: "追加失败",
+    interrupted: "追加已中断", unknown: "追加结果待核对"})[status] || "执行器已排队";
+}
+
+function supportsLiveSteering(thread) {
+  return (thread.liveRun?.provider || thread.activeProvider) === "codex";
+}
+
+function queueAction(thread, item, index, onCard = false) {
+  const live = supportsLiveSteering(thread);
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "composer-queue-btn steer";
+  button.dataset.qAct = "steer";
+  button.textContent = live ? (onCard ? "引导当前任务" : "引导") : (index ? "优先执行" : "下一条");
+  button.dataset.tooltip = live ? "尝试实时引导，不支持时排到下一条" : "当前任务完成后优先执行";
+  button.disabled = pendingSteers.has(thread.id) || (!live && !index);
+  if (pendingSteers.get(thread.id) === item.id) button.textContent = live ? "引导中…" : "调整中…";
+  else if (item.steerUncertain) {
+    button.disabled = true;
+    button.textContent = "待核对";
+    button.dataset.tooltip = "引导待核对，已暂停自动发送";
+  }
+  button.addEventListener("click", () => steerQueuedTurn(thread, item));
+  return button;
+}
+
 function steerNotice(result) {
   if (result.steered) return "已实时引导";
   if (result.executorQueued) return "执行器已排队";
@@ -1649,7 +1680,7 @@ function steerNotice(result) {
 async function steerQueuedTurn(thread, item) {
   if (pendingSteers.has(thread.id) || item.steerUncertain) return;
   pendingSteers.set(thread.id, item.id);
-  renderQueuedTurns(thread);
+  renderMessages();
   const path = "/api/threads/" + encodeURIComponent(thread.id);
   const target = thread.liveRun?.turnId;
   const query = target ? "?expectedTurnId=" + encodeURIComponent(target) : "";
@@ -1693,7 +1724,7 @@ async function steerQueuedTurn(thread, item) {
   if (result.status === 401 && !result.alreadyStarted) showToast("请重新登录后核对引导状态");
   else if (result.status === 404 && !result.alreadyStarted) showToast("排队任务已变更");
   else if (result.status === 409 && !result.alreadyStarted) showToast("任务状态已变化，请核对队列");
-  else showToast(steerNotice(result));
+  else showToast(result.prioritized && !supportsLiveSteering(thread) ? "已排到下一条" : steerNotice(result));
 }
 
 function renderQueuedTurns(thread) {
@@ -1707,6 +1738,7 @@ function renderQueuedTurns(thread) {
   header.className = "composer-queue-header";
   header.textContent = queued.some(q => q.steerUncertain && pendingSteers.get(thread.id) !== q.id)
     ? "请核对引导记录，再编辑或删除待核对项"
+    : !supportsLiveSteering(thread) ? "当前模型不支持实时引导，任务结束后按顺序执行"
     : `待执行队列 (${queued.length}) · 当前任务完成后将自动追加执行`;
   bar.appendChild(header);
   queued.forEach((item, idx) => {
@@ -1716,22 +1748,15 @@ function renderQueuedTurns(thread) {
       <span class="composer-queue-index">${idx + 1}</span>
       <span class="composer-queue-text"></span>
       <span class="composer-queue-actions">
-        <button type="button" class="composer-queue-btn steer" data-q-act="steer" data-tooltip="尝试实时引导，不支持时排到下一条">引导</button>
         <button type="button" class="composer-queue-btn" data-q-act="edit" data-tooltip="移回输入框修改">编辑</button>
         <button type="button" class="composer-queue-btn danger" data-q-act="remove" data-tooltip="删除排队任务" aria-label="删除排队任务">✕</button>
       </span>
     `;
     row.querySelector(".composer-queue-text").textContent = item.content || "";
-    const steer = row.querySelector('[data-q-act="steer"]');
+    row.querySelector(".composer-queue-actions").prepend(queueAction(thread, item, idx));
     if (pendingSteers.has(thread.id)) {
       for (const button of row.querySelectorAll("button")) button.disabled = true;
-      if (pendingSteers.get(thread.id) === item.id) steer.textContent = "引导中…";
-    } else if (item.steerUncertain) {
-      steer.disabled = true;
-      steer.textContent = "待核对";
-      steer.dataset.tooltip = "引导待核对，已暂停自动发送";
     }
-    steer.addEventListener("click", () => steerQueuedTurn(thread, item));
     row.querySelector('[data-q-act="edit"]').addEventListener("click", () => changeQueueItem(thread, item, "edit"));
     row.querySelector('[data-q-act="remove"]').addEventListener("click", async () => {
       const confirmed = await showConfirmDialog({
