@@ -334,6 +334,7 @@ async function readNativeTurn(run, executor, signal) {
     } catch { signal?.throwIfAborted(); } // Older executors only support thread/read.
   }
   const result = await rpc((codex ? '' : 'agent/') + 'thread/read', {executor,threadId,includeTurns:true}, 30000, signal);
+  if (result.thread?.id && result.thread.id !== threadId) return undefined;
   const turn = result.thread?.turns?.find(t => t.id === turnId);
   if (codex && !checkedLive && turn && !terminal(turn.status)) {
     try {
@@ -350,6 +351,10 @@ export async function recoverTurn(thread, { signal } = {}) {
   const executor=run.provider==='agy'?'antigravity':run.provider;
   const turn = await readNativeTurn(run, executor, signal);
   if (!turn) return false;
+  // A partial upstream snapshot cannot fill missing terminal details.
+  if (run.status === "completed" && (turn.status !== "completed" || !Array.isArray(turn.items) ||
+      !turn.items.some(item => item?.type === "agentMessage" && typeof item.text === "string" && item.text.trim()) ||
+      (turn.threadId && turn.threadId !== run.threadId))) return false;
   const items = turn.items;
   signal?.throwIfAborted();
   // Only an explicit scheduler operation can suspend the no-progress timer.
