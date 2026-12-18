@@ -13,7 +13,7 @@ test("classifyThreadStatus classifies running, failed, waiting, done, and idle t
   assert.equal(classifyThreadStatus({ id: "t2", liveRun: { status: "starting" } }), "running");
   assert.equal(classifyThreadStatus({ id: "t3", liveRun: { status: "failed" } }), "failed");
   assert.equal(classifyThreadStatus({ id: "t4", liveRun: { status: "waiting" } }), "waiting");
-  assert.equal(classifyThreadStatus({ id: "t5", turnCount: 2 }, new Set(["t5"])), "waiting");
+  assert.equal(classifyThreadStatus({ id: "t5", turnCount: 2 }, new Set(["t5"])), "done");
   assert.equal(classifyThreadStatus({ id: "t6", turnCount: 3 }), "done");
   assert.equal(classifyThreadStatus({ id: "t7", turns: [] }), "idle");
 });
@@ -28,10 +28,11 @@ test("matchesStatusFilter and countThreadStatuses aggregate active threads accur
     { id: "t-arch", archived: true, turnCount: 5 },
   ];
   const counts = countThreadStatuses(threads, unread);
-  assert.deepEqual(counts, { all: 4, running: 1, attention: 2, done: 1 });
+  assert.deepEqual(counts, { all: 4, running: 1, attention: 1, done: 2 });
   assert.equal(matchesStatusFilter(threads[0], "running", unread), true);
   assert.equal(matchesStatusFilter(threads[1], "attention", unread), true);
-  assert.equal(matchesStatusFilter(threads[2], "attention", unread), true);
+  assert.equal(matchesStatusFilter(threads[2], "attention", unread), false);
+  assert.equal(matchesStatusFilter(threads[2], "unread", unread), true);
   assert.equal(matchesStatusFilter(threads[3], "done", unread), true);
   assert.equal(matchesStatusFilter(threads[3], "running", unread), false);
 });

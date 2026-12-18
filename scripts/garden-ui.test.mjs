@@ -97,7 +97,7 @@ test("unread: finishing in background marks unread; busy again, archived, delete
   prev = updateUnreadThreads({ threads: [{ id: "x", liveRun: { status: "running" } }], unread, prevBusy: prev, activeId: null, isBusy });
   assert.equal(unread.has("x"), false, "re-running thread is not unread");
   assert.ok(prev.has("x"));
-  assert.equal(classifyThreadStatus({ id: "x", turnCount: 1, delivery: { status: "verified" } }, new Set(["x"])), "waiting");
+  assert.equal(classifyThreadStatus({ id: "x", turnCount: 1, delivery: { status: "verified" } }, new Set(["x"])), "verified");
 });
 
 /* ───────── garden pure helpers ───────── */
@@ -271,7 +271,7 @@ test("delivery card: summary first in details, stable node on identical SSE, foc
   const doc = installFakeDom();
   const thread = { id: "t1", title: "T", turnCount: 2, delivery: { id: "d1", status: "pending", summary: "完成", evidence: ["e1"], missing: ["m1"], updatedAt: "u1" } };
   const threads = [thread];
-  const { garden, calls } = makeGarden(threads, { apiResult: () => ({ thread: { ...thread, delivery: { ...thread.delivery, status: "confirmed", updatedAt: "u2" } } }) });
+  const { garden, calls } = makeGarden(threads, { apiResult: () => ({ thread: { ...thread, delivery: { ...thread.delivery, status: "confirmed", updatedAt: "u2", reviewedBy: "user", reviewedAt: "2026-01-01T00:00:00.000Z", independentlyVerified: false, releaseAuthorized: false } } }) });
 
   const card = garden.renderDeliveryCard(thread);
   const details = card.querySelector("details");

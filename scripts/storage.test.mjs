@@ -227,3 +227,40 @@ test("keyed detail sees external changes, conflicts and deletion without contami
   b.writeStore(latest);
   assert.equal(a.readThread("a"), undefined);
 });
+
+test("SQLite projected pages share a revision, refresh uncertain rows and invalidate on commits from either connection", t => {
+  const f = fixture(t);
+  const a = openStore(f), b = openStore(f);
+  t.after(() => { a.close(); b.close(); });
+  const memo = new WeakMap();
+  const calls = { a: 0, b: 0 };
+  const project = row => {
+    const key = a.snapshotKey(row);
+    calls[row.id]++;
+    const summary = { id: row.id, title: row.title };
+    if (row.id === "a") memo.set(key, summary);
+    return summary;
+  };
+  const read = (...args) => a.readThreadView(memo, project, ...args);
+  const first = read();
+  assert.deepEqual(read(0, 1).threads, [{ id:"a", title:"a" }]);
+  assert.deepEqual(calls, { a:1, b:1 });
+  assert.throws(() => a.writeStore(first), /snapshot/);
+  const other = b.readStore();
+  other.threads[0].title = "external";
+  b.writeStore(other);
+  assert.equal(first.detail("a").title, "a");
+  assert.equal(read().threads[0].title, "external");
+  const stale = b.readStore();
+  const here = a.readStore();
+  here.threads[0].title = "local";
+  a.writeStore(here);
+  stale.threads[0].title = "conflict";
+  assert.throws(() => b.writeStore(stale), {statusCode:409});
+  assert.equal(read().threads[0].title, "local");
+  assert.deepEqual(calls, { a:3, b:3 });
+  const remove = b.readStore();
+  remove.threads.shift();
+  b.writeStore(remove);
+  assert.deepEqual(read().threads, [{ id:"b", title:"b" }]);
+});
