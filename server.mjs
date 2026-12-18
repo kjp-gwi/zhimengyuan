@@ -1,6 +1,7 @@
+import { replyGroups, reconcileReplies } from "./lib/queued-replies.mjs";
 import { heartbeat } from "./backend/deployment.mjs";
 import {localAccess, localOwner} from "./backend/local-access.mjs";
-import {quotaSnapshot,providers,executeTurn,recoverTurn,steerTurn,cancelTurn,syncAsyncFollowups} from './integrations/workbench-client.mjs';
+import {rpc,quotaSnapshot,providers,executeTurn,recoverTurn,steerTurn,cancelTurn,syncAsyncFollowups} from './integrations/workbench-client.mjs';
 import {hermesPlan,hermesStart,hermesRun,hermesRuns,hermesDoctor,hermesCancel,applyRun,subscribeHermesEvents} from './integrations/hermes-client.mjs';
 import {getGitStatus,getGitDiff,commitGitChanges,listWorktrees,createWorktree,removeWorktree,isManagedWorktreePath} from './backend/git-service.mjs';
 import {isOfficeFile,parseOfficeFile} from './backend/office-parser.mjs';
@@ -1722,7 +1723,7 @@ export function createServer({workdaySource, guard}={}) {
         if (target && target !== run?.turnId) return sendJson(res, 409, { error: "当前任务已切换" });
         steering.set(threadId, queueId);
         try {
-          const canSteer = run?.status === "running" && run.threadId && run.turnId;
+          const canSteer = (run?.provider || initial.activeProvider) === "codex" && run?.status === "running" && run.threadId && run.turnId;
           let prioritized = !canSteer;
           let receipt;
           if (canSteer) {
@@ -2173,7 +2174,24 @@ async function pollAsyncFollowups() {
   pollingAsyncFollowups = true;
   try {
     const now = Date.now();
-    const candidates = (readFollowupThreads?.(now) ?? readStore().threads ?? [])
+    const pool = readFollowupThreads?.(now) ?? readStore().threads ?? [];
+    for (const cand of pool) {
+      if (jobs.has(cand.id) || ["starting","running"].includes(cand.liveRun?.status)) continue;
+      for (const { provider, threadId, parentId, until } of replyGroups(cand)) {
+        if (now > until) continue;
+        const result = await rpc("agent/thread/read", {
+          executor: provider === "agy" ? "antigravity" : provider, threadId, includeTurns: true,
+        }, 5000).catch(() => null);
+        if (!result?.thread || jobs.has(cand.id)) continue;
+        const store = readStore();
+        const thread = store.threads.find(t => t.id === cand.id);
+        if (["starting","running"].includes(thread?.liveRun?.status) ||
+            !reconcileReplies(thread, result.thread, parentId)) continue;
+        thread.updatedAt = new Date().toISOString();
+        writeStore(store, { type: "thread.updated", payload: { thread } });
+      }
+    }
+    const candidates = pool
       .filter((t) => {
         if (!t?.nativeSessions?.agy || t.archived) return false;
         if (jobs.has(t.id)) return false;
