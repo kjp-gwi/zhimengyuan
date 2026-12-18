@@ -1,3 +1,4 @@
+import { isMobileViewport } from "./dom.js";
 import { appBase } from "./deployment.js";
 
 export const BOOTSTRAP_CACHE_KEY = "zhimengyuan_bootstrap_cache_v1";
@@ -51,6 +52,8 @@ export async function fetchBootstrapWithRetry(maxAttempts = 3) {
   let bootstrapUrl = "/api/bootstrap?view=summary&includeActive=1";
   try {
     const deepLinkId = new URL(window.location.href).searchParams.get("thread");
+    if (!deepLinkId && isMobileViewport()) bootstrapUrl = "/api/bootstrap?view=summary";
+    bootstrapUrl += "&deferCatalog=1";
     if (deepLinkId) {
       bootstrapUrl += `&activeThreadId=${encodeURIComponent(deepLinkId)}`;
     }
