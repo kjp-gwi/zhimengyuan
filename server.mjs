@@ -653,7 +653,7 @@ function refreshThread(thread) {
    const run = latest?.liveRun;
    if (!run || run.turnId !== expectedRun.turnId || run.threadId !== expectedRun.threadId
        || run.status !== expectedRun.status || run.clientRequestId !== expectedRun.clientRequestId) return;
-   for (const key of ["items", "status", "checkedAt", "lastProgressAt", "connectionError", "error", "completedAt"]) {
+   for (const key of ["items", "status", "waitingForSlot", "checkedAt", "lastProgressAt", "connectionError", "error", "completedAt"]) {
      if (Object.hasOwn(recovered.liveRun, key)) run[key] = recovered.liveRun[key];
    }
    const savedIds = new Set(latest.turns.map(turn => turn.id));
@@ -821,6 +821,7 @@ function summarizeThread(thread) {
         acceptedAt: thread.liveRun.acceptedAt,
         updatedAt: thread.liveRun.updatedAt,
         completedAt: thread.liveRun.completedAt,
+        waitingForSlot: thread.liveRun.status === "running" && !!thread.liveRun.waitingForSlot,
         checkedAt: thread.liveRun.checkedAt,
         lastProgressAt: thread.liveRun.lastProgressAt,
         error: thread.liveRun.error,
@@ -1884,6 +1885,7 @@ export function createServer({workdaySource, guard}={}) {
             && (expectedRequestId || thread.liveRun.turnId === expectedTurnId)) {
           thread.liveRun.status = "interrupted";
           thread.liveRun.completedAt = new Date().toISOString();
+          thread.liveRun.waitingForSlot = false;
           thread.liveRun.error = "已手动停止";
           thread.updatedAt = thread.liveRun.completedAt;
           stopSignals.get(thread.id)?.abort();
