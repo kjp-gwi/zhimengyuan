@@ -643,6 +643,10 @@ for (const sqlite of [false, true]) test((sqlite ? "SQLite " : "JSON ") + "E2E: 
   let turnSeq = 0;
   // The mock executor "does the work" per prompt: it may write an artifact and returns a reply text.
   const behave = (text) => {
+    if (text.includes("请生成MP4文件")) {
+      writeMp4(path.join(ws, "artifacts", "test.mp4"), 8 * 1024 * 1024);
+      return "已生成 artifacts/test.mp4";
+    }
     if (text.includes("保存到 artifacts/report.md")) {
       fs.writeFileSync(path.join(ws, "artifacts", "report.md"), "# 周报\n内容");
       return "已生成 [周报](artifacts/report.md)";
@@ -768,10 +772,126 @@ for (const sqlite of [false, true]) test((sqlite ? "SQLite " : "JSON ") + "E2E: 
     assert.match(titles[1], /交付已核验/);
     assert.match(titles[2], /交付待核验/);
     assert.ok(!titles.some((x) => /目标已达成|任务已完成/.test(x)));
+
+    // Large files use the worker. Only the original turn receives its result.
+    const large = await api("/api/threads/th-d1/turns", { content: "请生成MP4文件", provider: "agy", model: "m1", clientRequestId: "rq-video" });
+    assert.equal(large.status, 202);
+    t = await waitFor(async () => { const x = await thread(); return x.delivery?.requestId === "rq-video" && x; });
+    assert.equal(t.delivery.status, "verified");
+    assert.equal(t.liveRun.deliveryCheck, undefined);
+    assert.equal(t.turns.find(x => x.id === t.delivery.turnId)?.delivery.id, t.delivery.id);
+    await waitFor(() => cards.length === 4);
+    assert.match(cards[3].card.header.title.content, /交付已核验/);
   } finally {
     child.kill("SIGTERM");
     await Promise.all([close(workbench), close(feishu), close(hermes)]);
     fs.rmSync(ws, { recursive: true, force: true });
     fs.rmSync(dataDir, { recursive: true, force: true });
   }
+});
+
+test("large delivery checks yield to the event loop and reject files replaced while queued", async (t) => {
+  const { createDeliveryQueue } = await import("../lib/delivery-queue.mjs");
+  const ws = mkWorkspace();
+  t.after(() => fs.rmSync(ws, { recursive: true, force: true }));
+  const file = path.join(ws, "artifacts", "test.mp4");
+  writeMp4(file, 8 * 1024 * 1024);
+  const input = { workspaceRoot: ws, requestText: "请生成MP4文件", replyText: "artifacts/test.mp4", now: new Date(), id: "same" };
+  const submit = createDeliveryQueue();
+  assert.equal(submit({ ...input, requestText: "你好" }), null);
+  const expected = evaluateDelivery(input);
+  assert.equal(expected.status, "verified");
+  const result = submit(input);
+  assert.ok(result instanceof Promise);
+  let yielded = false;
+  setImmediate(() => { yielded = true; });
+  assert.deepEqual(await result, expected);
+  assert.ok(yielded);
+  const stale = submit(input);
+  fs.renameSync(file, file + ".old");
+  writeMp4(file, 8 * 1024 * 1024);
+  const verdict = await stale;
+  assert.equal(verdict.status, "pending");
+  assert.match(verdict.missing.join(" "), /等待核验时已变更/);
+});
+
+test("verification queue is serial, bounded, and releases capacity after worker failure", async t => {
+  const { createDeliveryQueue } = await import("../lib/delivery-queue.mjs");
+  const ws = mkWorkspace();
+  t.after(() => fs.rmSync(ws, { recursive: true, force: true }));
+  writeMp4(path.join(ws, "artifacts", "test.mp4"), 8 * 1024 * 1024);
+  const input = { workspaceRoot: ws, requestText: "请生成MP4文件", replyText: "artifacts/test.mp4", requestId: "r" };
+  let active = 0, peak = 0;
+  const submit = createDeliveryQueue(async () => {
+    peak = Math.max(peak, ++active);
+    await new Promise(resolve => setImmediate(resolve));
+    active--;
+    throw Error("test worker failure");
+  });
+  const pending = Array.from({ length: 8 }, () => submit(input));
+  assert.match(submit(input).summary, /队列已满/);
+  for (const delivery of await Promise.all(pending)) {
+    assert.equal(delivery.requestId, "r");
+    assert.equal(delivery.status, "pending");
+    assert.match(delivery.summary, /中断/);
+  }
+  assert.equal(peak, 1);
+  assert.match((await submit(input)).summary, /中断/);
+});
+
+test("restart preserves interrupted checks for manual review and ignores superseded or stopped work", async t => {
+  const dir = mkWorkspace();
+  const calls = [];
+  const upstream = http.createServer(async (req, res) => {
+    let raw = "";
+    for await (const c of req) raw += c;
+    if (req.url === "/api/rpc") calls.push(JSON.parse(raw).method);
+    res.end("{}");
+  });
+  const url = await listen(upstream);
+  const probe = http.createServer();
+  const base = await listen(probe);
+  await close(probe);
+  const fixture = (id, kind, goalStatus) => {
+    const turnId = "a-" + id, requestId = "rq-" + id;
+    const runId = kind === "workflow" ? "wf" : undefined;
+    const goalId = kind === "goal" ? id : undefined;
+    return {
+      id, workspaceId: "w", title: id, turns: [{ id: turnId, role: "assistant", content: "完成" }],
+      liveRun: { status: "completed", turnId, clientRequestId: requestId, hermesRunId: runId, items: [],
+        deliveryCheck: { kind, id, turnId, nativeTurnId: turnId, runId, goalId, requestId: id === "stale" ? "old" : requestId } },
+      ...(goalId ? { goal: { id: goalId, status: goalStatus } } : {}),
+      ...(runId ? { workflow: { runId, status: "completed", deliveryCheckedFor: runId } } : {}),
+    };
+  };
+  const threads = [fixture("ordinary", "run"), fixture("stale", "run"), fixture("review", "goal", "running"),
+    fixture("cancelled", "goal", "stopped"), fixture("workflow", "workflow")];
+  fs.writeFileSync(path.join(dir, "store.json"), JSON.stringify({ workspaces: [{ id: "w", path: dir }], threads, quotas: null }));
+  execFileSync(process.execPath, [path.join(ROOT, "scripts/storage.mjs"), "migrate", dir]);
+  const child = spawn(process.execPath, [path.join(ROOT, "scripts/fixture-server.mjs")], {
+    cwd: ROOT, env: { PATH: process.env.PATH, HOME: dir, PORT: new URL(base).port, HOST: "127.0.0.1",
+      DEFAULT_WORKSPACE_PATH: dir, DATA_DIR: dir, WORKBENCH_URL: url, HERMES_API_URL: url, WORKBENCH_ACCESS_TOKEN: "test" },
+    stdio: "pipe",
+  });
+  t.after(async () => {
+    child.kill("SIGTERM");
+    upstream.closeAllConnections();
+    await close(upstream);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  await waitFor(async () => { try { return (await fetch(base + "/api/threads")).ok; } catch { return false; } });
+  const current = (await (await fetch(base + "/api/threads")).json()).threads;
+  for (const thread of current) {
+    assert.equal(thread.liveRun.deliveryCheck, undefined);
+    if (["stale", "cancelled"].includes(thread.id)) assert.equal(thread.delivery, undefined);
+    else {
+      assert.equal(thread.delivery.status, "pending");
+      assert.equal(thread.turns[0].delivery.id, thread.delivery.id);
+      assert.match(thread.delivery.summary, /重启/);
+    }
+  }
+  assert.equal(current.find(v => v.id === "review").goal.status, "pending_review");
+  assert.equal(current.find(v => v.id === "cancelled").goal.status, "stopped");
+  assert.equal(current.find(v => v.id === "workflow").delivery.runId, "wf");
+  assert.equal(calls.filter(method => method.endsWith("turn/start")).length, 0);
 });

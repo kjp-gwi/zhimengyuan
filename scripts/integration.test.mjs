@@ -879,6 +879,13 @@ test("HTTP: clientRequestId deduplication — replay returns 202 replayed, confl
     const b2 = await r2.json();
     assert.equal(b2.replayed, true, "identical replay must set replayed:true");
 
+    for (const change of [{ effort: "high" }, { quotedTurn: { id: "another" } }, { attachments: [{ id: "other" }] }]) {
+      const conflict = await fetch(base + "/api/threads/th-rid-1/turns", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content: "初始内容", clientRequestId: rid, ...change }),
+      });
+      assert.equal(conflict.status, 409);
+    }
     // Same requestId but different content → 409 conflict
     const r3 = await fetch(`${base}/api/threads/th-rid-1/turns`, {
       method: "POST",

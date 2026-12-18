@@ -203,3 +203,27 @@ test("idle lookups see writes by both connections, preserve ties, and never shar
   b.writeStore(z);
   assert.deepEqual(a.readFollowupThreads(now+1),[]);
 });
+
+test("keyed detail sees external changes, conflicts and deletion without contaminating snapshots", t => {
+  const options = fixture(t);
+  const a = openStore(options), b = openStore(options);
+  t.after(() => { a.close(); b.close(); });
+  const first = a.readStore().threads[0];
+  const key = a.snapshotKey(first);
+  const detail = a.readThread("a");
+  assert.equal(a.snapshotKey(detail), key);
+  assert.deepEqual(detail, first);
+  assert.equal(a.snapshotKey(detail), undefined);
+  detail.title = "local";
+  const other = b.readStore();
+  other.threads[0].title = "external";
+  b.writeStore(other);
+  assert.equal(a.readThread("a").title, "external");
+  const current = a.readStore().threads[0];
+  assert.notEqual(a.snapshotKey(current), key);
+  assert.throws(() => a.mergeThread(detail, current), { statusCode: 409 });
+  const latest = b.readStore();
+  latest.threads.shift();
+  b.writeStore(latest);
+  assert.equal(a.readThread("a"), undefined);
+});
