@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { replyGroups, reconcileReplies } from "./lib/queued-replies.mjs";
 import { heartbeat } from "./backend/deployment.mjs";
 import {localAccess, localOwner} from "./backend/local-access.mjs";
@@ -602,11 +603,35 @@ function cleanupStaleLiveRunsOnBoot() {
   }
   if (changed) writeStore(store);
 }
+// WebUI restarts lose the in-memory job, not the executor turn. Observe the
+// original binding only. Never call turn/start to recover an existing task.
+function watchExistingTurn({id, liveRun: {threadId, turnId, clientRequestId}}) {
+  const interval = Math.max(50, Number(process.env.TURN_POLL_INTERVAL_MS) || 1000);
+  let misses = 0;
+  const tick = async () => {
+    const thread = readStore().threads.find(t => t.id === id);
+    const run = thread?.liveRun;
+    if (jobs.has(id) || run?.status !== "running" || run.turnId !== turnId ||
+        run.threadId !== threadId || run.clientRequestId !== clientRequestId ||
+        thread.workflow?.runId || run.hermesRunId) return;
+    const ok = await refreshThread(thread);
+    misses = ok ? 0 : misses + 1;
+    setTimeout(poll, misses ? nextWatchWorkflowDelayMs(misses) : interval).unref();
+  };
+  const poll = () => tick().catch(error => {
+    console.warn("[turn recovery]", id, error.message);
+    setTimeout(poll, nextWatchWorkflowDelayMs(++misses)).unref();
+  });
+  poll();
+}
 function resumeWorkflows() {
   cleanupStaleLiveRunsOnBoot();
   const nowMs = Date.now();
   for (const t of readStore().threads) {
     if (t.workflow?.runId && t.liveRun && !terminal(t.liveRun.status)) { watchWorkflow(t.id); continue; }
+    const run = t.liveRun;
+    if (run?.status === "running" && run.turnId && run.threadId && !run.hermesRunId &&
+        ["codex", "claude", "agy"].includes(run.provider)) watchExistingTurn(t);
     // Run reached a terminal state just before a restart but its delivery read-back never ran: finish it once
     // (idempotent per runId, recent runs only, no notification — it may already have been sent before the restart).
     const doneMs = Date.parse(t.liveRun?.completedAt || "");
@@ -643,7 +668,8 @@ function refreshThread(thread) {
    saveThread(thread);
    return;
  }
- if(!thread.liveRun?.turnId || (terminal(thread.liveRun.status) && Array.isArray(thread.liveRun.items)) || jobs.has(thread.id) || refreshing.has(thread.id)) return;
+ if(!thread.liveRun?.turnId || (terminal(thread.liveRun.status) && Array.isArray(thread.liveRun.items)) || jobs.has(thread.id)) return;
+ if (refreshing.has(thread.id)) return refreshing.get(thread.id);
  const expectedRun = structuredClone(thread.liveRun);
  const recovered = structuredClone(thread);
  const priorIds = new Set(thread.turns.map(turn => turn.id));
@@ -653,6 +679,11 @@ function refreshThread(thread) {
    const run = latest?.liveRun;
    if (!run || run.turnId !== expectedRun.turnId || run.threadId !== expectedRun.threadId
        || run.status !== expectedRun.status || run.clientRequestId !== expectedRun.clientRequestId) return;
+   // Don't rewrite the store or push the entire conversation for a clock tick.
+   if (run.status === "running" && recovered.liveRun.status === "running" &&
+       !run.connectionError && run.error === recovered.liveRun.error &&
+       run.waitingForSlot === recovered.liveRun.waitingForSlot &&
+       isDeepStrictEqual(run.items, recovered.liveRun.items)) return true;
    for (const key of ["items", "status", "waitingForSlot", "checkedAt", "lastProgressAt", "connectionError", "error", "completedAt"]) {
      if (Object.hasOwn(recovered.liveRun, key)) run[key] = recovered.liveRun[key];
    }
@@ -660,12 +691,15 @@ function refreshThread(thread) {
    latest.turns.push(...recovered.turns.filter(turn => !priorIds.has(turn.id) && !savedIds.has(turn.id)));
    latest.updatedAt = new Date().toISOString();
    saveThread(latest);
+   if (!terminal(run.status)) return true;
    finalizeRun(latest.id);
    advanceGoalIfNeeded(latest.id);
    drainQueuedTurn(latest.id);
+   return true;
  }).catch(error => console.warn(`[refreshThread] ${thread.id}: ${error.message}`))
    .finally(() => refreshing.delete(thread.id));
  refreshing.set(thread.id,pending);
+ return pending;
 }
 const quotaRefreshInFlight = new Map();
 const QUOTA_TRIGGER_COOLDOWN_MS = Math.max(0, Number(process.env.QUOTA_TRIGGER_COOLDOWN_MS ?? 60_000));
