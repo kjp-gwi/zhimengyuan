@@ -45,7 +45,11 @@ async function runGit(cwd, args, { maxBuffer = 8 * 1024 * 1024 } = {}) {
   return { stdout, stderr };
 }
 
-export async function getGitStatus(cwd) {
+export async function getGitStatus(cwd, { countOnly = false } = {}) {
+  if (countOnly) {
+    const { stdout } = await runGit(cwd, ["status", "--porcelain=v1", "-uall"]);
+    return { count: stdout.split("\n").filter(Boolean).length };
+  }
   const { stdout: branchOut } = await runGit(cwd, ["branch", "--show-current"]);
   const branch = branchOut.trim() || "HEAD";
   const { stdout: statusOut } = await runGit(cwd, ["status", "--porcelain=v1", "-uall"]);
@@ -135,7 +139,7 @@ export async function listWorktrees(cwd) {
   return entries;
 }
 
-export async function createWorktree(cwd, { branch, worktreesRoot }) {
+export async function createWorktree(cwd, { branch, worktreesRoot, baseCommit }) {
   const cleanBranch = String(branch || "").trim().replace(/[^a-zA-Z0-9._/-]/g, "-");
   if (!cleanBranch || cleanBranch.includes("..")) throw new Error("Invalid branch name");
   const repoName = path.basename(cwd).replace(/[^a-zA-Z0-9._-]/g, "_") || "repo";
@@ -145,7 +149,8 @@ export async function createWorktree(cwd, { branch, worktreesRoot }) {
     throw new Error("Target worktree path is outside managed worktrees directory");
   }
   fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-  await runGit(cwd, ["worktree", "add", "-b", cleanBranch, targetPath]);
+  if (baseCommit && !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(baseCommit)) throw new Error("Invalid commit");
+  await runGit(cwd, ["worktree", "add", "-b", cleanBranch, targetPath, ...(baseCommit ? [baseCommit] : [])]);
   return { path: targetPath, branch: cleanBranch };
 }
 
@@ -158,4 +163,29 @@ export async function removeWorktree(cwd, { worktreePath, worktreesRoot, force =
   args.push(worktreePath);
   await runGit(cwd, args);
   return { ok: true, removed: worktreePath };
+}
+
+export async function worktreeHead(cwd) {
+  return (await runGit(cwd, ["rev-parse", "--verify", "HEAD^{commit}"])).stdout.trim();
+}
+
+export async function verifyComparisonTree(thread) {
+  const cwd = thread.worktreePath;
+  const { stdout } = await runGit(cwd, ["rev-parse", "--show-toplevel", "--abbrev-ref", "HEAD"]);
+  const [root, branch] = stdout.trimEnd().split("\n");
+  if (fs.realpathSync(root) !== fs.realpathSync(cwd) || branch !== thread.worktreeBranch) {
+    throw new Error("工作树或分支已变更");
+  }
+}
+
+// Only called before publishing a group. Preserve ignored and untracked files too.
+export async function discardUnusedTree(repo, thread, worktreesRoot) {
+  const worktreePath = thread.worktreePath;
+  await verifyComparisonTree(thread);
+  if (await worktreeHead(worktreePath) !== thread.compareBase) return false;
+  const { stdout } = await runGit(worktreePath, ["status", "--porcelain", "--ignored", "--untracked-files=all"]);
+  if (stdout) return false;
+  await removeWorktree(repo, { worktreePath, worktreesRoot });
+  await runGit(repo, ["branch", "-d", "--", thread.worktreeBranch]);
+  return true;
 }
