@@ -27,7 +27,7 @@ export function createGitTerminalRouter({
     if (pathname === "/api/git/status" && req.method === "GET") {
       try {
         const cwd = resolveGitCwd(searchParams.get("cwd"));
-        sendJson(res, 200, await getGitStatus(cwd));
+        sendJson(res, 200, await getGitStatus(cwd, { countOnly: searchParams.get("view") === "count" }));
       } catch (err) {
         sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) });
       }
