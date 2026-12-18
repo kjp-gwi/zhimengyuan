@@ -1244,6 +1244,13 @@ button, a { touch-action: manipulation; }
   background: rgba(56, 189, 248, 0.12);
   font-weight: 500;
 }
+.queued-message .composer-queue-btn.steer {
+  min-height: 28px;
+  padding-inline: 10px;
+}
+@media (any-pointer: coarse) {
+  .queued-message .composer-queue-btn.steer { min-height: 44px; }
+}
 .composer-queue-btn.steer:hover {
   color: #fff;
   background: rgba(56, 189, 248, 0.28);
