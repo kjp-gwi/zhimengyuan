@@ -934,3 +934,64 @@ test("a cached page picks up nested JS changes without invalidating unrelated mo
   assert.equal(second.read("/app.js", second.etag).status, 304);
   assert.equal(load('export const text="弹出时间";').entry, second.entry);
 });
+
+test("after restart a native turn completes without a browser, and only its queued successor starts", async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "zmy-reattach-"));
+  const file = path.join(dir, "store.json");
+  const now = new Date().toISOString();
+  const thread = {
+    id: "open", workspaceId: "w", title: "open", activeProvider: "codex", activeModel: "test",
+    nativeSessions: {codex: "s"}, turns: [], updatedAt: now, createdAt: now,
+    liveRun: {status: "running", provider: "codex", threadId: "s", turnId: "first", clientRequestId: "one"},
+    queuedTurns: [{id: "q", clientRequestId: "two", content: "next", provider: "codex", model: "test"}],
+  };
+  const paused = {...thread, id: "paused", liveRun: {...thread.liveRun, status: "paused", threadId: "p"}};
+  fs.writeFileSync(file, JSON.stringify({workspaces: [{id: "w", path: dir}], threads: [thread, paused]}));
+  const starts = [], reads = [], fullReads = [];
+  let done = false;
+  const upstream = http.createServer(async (req, res) => {
+    if (req.url !== "/api/rpc") return res.end('{"runs":[]}');
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const {method, params} = JSON.parse(body);
+    const id = starts.length ? "second" : "first";
+    const turn = {id, status: done ? "completed" : "inProgress", items: [{type:"agentMessage",text:done ? "full " + id : "working"}]};
+    let result = {};
+    if (method === "turn/start") {
+      starts.push(params.input[0].text);
+      result = {turn:{id:"second"}};
+    } else if (method === "thread/read" || method === "thread/turns/list") {
+      reads.push(params.threadId);
+      if (method === 'thread/read') fullReads.push(id);
+      result = method === "thread/read" ? {thread:{turns:[turn]}} : {data:[{...turn,items:[]}]};
+    } else if (method === "host/thread/live") result = {active:!done,turn};
+    res.end(JSON.stringify({type:"rpc/result",result}));
+  });
+  const url = await listenHttp(upstream);
+  const child = spawn(process.execPath, ["scripts/fixture-server.mjs"], {cwd: ROOT, env:{
+    PATH:process.env.PATH, HOME:dir, HOST:"127.0.0.1", PORT:"0", DATA_DIR:dir, DEFAULT_WORKSPACE_PATH:dir,
+    WORKBENCH_URL:url, WORKBENCH_ACCESS_TOKEN:"test", HERMES_API_URL:url, TURN_POLL_INTERVAL_MS:"80",
+  }});
+  t.after(async () => {
+    if (child.exitCode == null) { const exited = new Promise(r=>child.once("exit",r)); child.kill(); await exited; }
+    await closeHttp(upstream);
+    fs.rmSync(dir,{recursive:true,force:true});
+  });
+  const until = async check => {
+    for (let i=0;i<150;i++) {
+      if (check(JSON.parse(fs.readFileSync(file)).threads[0])) return;
+      await new Promise(resolve=>setTimeout(resolve,25));
+    }
+    assert.fail("no background recovery");
+  };
+  await until(row=>row.liveRun.items?.[0]?.text==="working");
+  assert.deepEqual(fullReads, []);
+  done = true;
+  await until(row=>row.liveRun.turnId==="second" && row.liveRun.status==="completed");
+  const rows = JSON.parse(fs.readFileSync(file)).threads;
+  assert.deepEqual(fullReads, ["first","second"]);
+  assert.deepEqual(starts,["next"]);
+  assert.deepEqual(rows[0].turns.filter(x=>x.role==="assistant").map(x=>x.content),["full first","full second"]);
+  assert.equal(rows[1].liveRun.status,"paused");
+  assert.ok(reads.every(id=>id==="s"));
+});
