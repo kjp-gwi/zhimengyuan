@@ -79,6 +79,7 @@ function stopLiveWallpaper() {
 }
 import { initPointerFx } from "./js/pointer-fx.js";
 import {
+  initialThreadId,
   threadTurns,
   threadTurnCount,
   lastTaskCompletedAt,
@@ -107,7 +108,7 @@ const state = {
   threadSearchTimer: null,
   threadSearchToken: 0,
   inChatSearch: null,
-  drawerOpen: false,
+  drawerOpen: isMobileViewport() && !requestedThreadId(),
   sidebarCollapsed: readBoolPref("zmy-sidebar-collapsed", false),
   theme: localStorage.getItem("zmy-theme") === "light" ? "light" : "dark",
   quotaCollapsed: readBoolPref("zmy-quota-collapsed", isMobileViewport()),
@@ -184,6 +185,10 @@ function showToast(msg, duration = 2400) {
 
 function activeWorkspace() {
   return state.workspaces.find((w) => w.id === state.activeWorkspaceId) || state.workspaces[0];
+}
+
+function requestedThreadId() {
+  return new URL(window.location.href).searchParams.get("thread");
 }
 
 function activeThread() {
@@ -2568,6 +2573,16 @@ function scheduleRecentThreadPrefetch() {
   }, 600);
 }
 
+// A reload must follow the current chat even after creating a draft or switching workflows.
+function activateThread(threadId, syncDesktop = false) {
+  state.activeThreadId = threadId;
+  if (!syncDesktop && !isMobileViewport()) return;
+  const url = new URL(window.location.href);
+  if (threadId) url.searchParams.set("thread", threadId);
+  else url.searchParams.delete("thread");
+  window.history.replaceState(window.history.state, "", url);
+}
+
 function selectThread(threadId, opts = {}) {
   const jumpSearch = opts?.jumpSearch || null;
   saveCurrentDraft();
@@ -2576,12 +2591,7 @@ function selectThread(threadId, opts = {}) {
   if (prevId && prevId !== threadId) {
     void releaseEmptyThreadIfIdle(prevId);
   }
-  state.activeThreadId = threadId;
-  if (threadId && window.history?.replaceState) {
-    const url = new URL(window.location.href);
-    url.searchParams.set("thread", threadId);
-    window.history.replaceState(null, "", url.toString());
-  }
+  activateThread(threadId, true);
   restoreCurrentDraft();
   const t = activeThread();
   if (t) {
@@ -2643,7 +2653,7 @@ function startNewDraftThread() {
   if (prevId) {
     void releaseEmptyThreadIfIdle(prevId);
   }
-  state.activeThreadId = null;
+  activateThread(null);
   state.selectedServiceTier = null;
   restoreCurrentDraft();
   watchThread();
@@ -2673,7 +2683,7 @@ async function createThread() {
     }),
   });
   state.threads.unshift(thread);
-  state.activeThreadId = thread.id;
+  activateThread(thread.id);
   return thread;
 }
 
@@ -3116,7 +3126,7 @@ async function convertThreadToWorkflow(note) {
     const res = await api(`/api/threads/${encodeURIComponent(thread.id)}/to-workflow`, { method: "POST", body: JSON.stringify({ note: extra }) });
     if (res.sourceThread) replaceThread(res.sourceThread);
     state.threads.unshift(res.thread);
-    state.activeThreadId = res.thread.id;
+    activateThread(res.thread.id);
     state.selectedProvider = res.thread.activeProvider;
     state.selectedModel = res.thread.activeModel;
     state.selectedServiceTier = null;
@@ -3216,7 +3226,7 @@ async function sendWorkflow() {
   try {
     const res = await api("/api/workflows", { method: "POST", body: JSON.stringify({ task: content, steps: state.workflowPreview || undefined, workspaceId: ws?.id }) });
     state.threads.unshift(res.thread);
-    state.activeThreadId = res.thread.id;
+    activateThread(res.thread.id);
     state.selectedProvider = res.thread.activeProvider;
     state.selectedModel = res.thread.activeModel;
     state.selectedServiceTier = null;
@@ -4116,36 +4126,15 @@ function applyBootstrapData(data, { preserveActive = false } = {}) {
   if (!preserveActive || !state.workspaces.some((w) => w.id === state.activeWorkspaceId)) {
     state.activeWorkspaceId = state.workspaces[0]?.id || null;
   }
-  const latestThreadId = (() => {
-    const pickMostRecent = (list) => {
-      if (!list.length) return null;
-      return [...list].sort((a, b) => {
-        const ta = Date.parse(a.updatedAt || a.lastTurnAt || a.createdAt || "") || 0;
-        const tb = Date.parse(b.updatedAt || b.lastTurnAt || b.createdAt || "") || 0;
-        return tb - ta;
-      })[0];
-    };
-    const activeWsUnarchived = state.threads.filter(
-      (t) => !t.archived && (!state.activeWorkspaceId || t.workspaceId === state.activeWorkspaceId)
-    );
-    const chosen =
-      pickMostRecent(activeWsUnarchived) ||
-      pickMostRecent(state.threads.filter((t) => !t.archived)) ||
-      pickMostRecent(state.threads);
-    return chosen?.id || null;
-  })();
-  const deepLinkThreadId = (() => {
-    try {
-      const id = new URL(window.location.href).searchParams.get("thread");
-      return id && state.threads.some((t) => t.id === id) ? id : null;
-    } catch {
-      return null;
+  const lostActive = state.activeThreadId && !state.threads.some(t => t.id === state.activeThreadId);
+  if (!preserveActive || lostActive) {
+    const mobile = isMobileViewport();
+    const requested = requestedThreadId();
+    state.activeThreadId = initialThreadId(state.threads, state.activeWorkspaceId, requested, mobile);
+    if (mobile && !state.activeThreadId && (lostActive || requested)) {
+      activateThread(null);
+      setDrawerOpen(true);
     }
-  })();
-  if (!preserveActive) {
-    state.activeThreadId = deepLinkThreadId || latestThreadId;
-  } else if (state.activeThreadId && !state.threads.some((t) => t.id === state.activeThreadId)) {
-    state.activeThreadId = deepLinkThreadId || latestThreadId;
   }
   const active = state.threads.find((t) => t.id === state.activeThreadId) || state.threads[0];
   if (active) {
@@ -4305,7 +4294,7 @@ async function runFanoutCompare() {
         state.threads.unshift(th);
       }
     }
-    state.activeThreadId = threads[0].id;
+    activateThread(threads[0].id);
     if (input && draft) {
       input.value = "";
       saveCurrentDraft();
@@ -4379,7 +4368,7 @@ function bindWorkspaceEnhancements() {
       if (!btn) return;
       const tid = btn.dataset.compareThreadId;
       if (tid && tid !== state.activeThreadId) {
-        state.activeThreadId = tid;
+        activateThread(tid);
         renderThreads();
         renderCompareGroupBar();
         void loadThreadDetail(tid);
@@ -4446,6 +4435,11 @@ async function init() {
   // iOS-style instant launch: hydrate from local snapshot immediately (0ms),
   // then revalidate in background with automatic retry.
   let cached = readBootstrapCache();
+  // Only 30 summaries are cached. Never let a partial snapshot override an explicit link.
+  const requested = requestedThreadId();
+  if (isMobileViewport() && requested && !cached?.threads.some(t => t.id === requested)) {
+    cached = null;
+  }
   const statusEl = $("run-status");
   if (cached) {
     try {
@@ -4687,7 +4681,7 @@ async function deleteThread(thread) {
     state.threads = state.threads.filter((t) => t.id !== thread.id);
     if (state.activeThreadId === thread.id) {
       const next = state.threads.find((t) => !state.activeWorkspaceId || t.workspaceId === state.activeWorkspaceId);
-      state.activeThreadId = next ? next.id : null;
+      activateThread(next ? next.id : null);
     }
     renderThreads();
     renderMessages();
@@ -4902,7 +4896,7 @@ async function archiveThread(thread) {
     if (idx >= 0) state.threads[idx] = updated;
     if (state.activeThreadId === updated.id) {
       const next = state.threads.find((t) => !t.archived && (!state.activeWorkspaceId || t.workspaceId === state.activeWorkspaceId));
-      state.activeThreadId = next ? next.id : null;
+      activateThread(next ? next.id : null);
     }
     renderThreads();
     renderMessages();
@@ -5035,7 +5029,7 @@ function hideSuggestBanner() {
             });
             if (created?.thread) {
               replaceThread(created.thread);
-              state.activeThreadId = created.thread.id;
+              activateThread(created.thread.id);
               ev.target.value = "";
               renderThreads();
               renderMessages();
