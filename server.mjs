@@ -716,9 +716,29 @@ function watchExistingTurn({id, liveRun: {threadId, turnId, clientRequestId}}) {
   });
   poll();
 }
+function hasNativeBinding(thread) {
+  const run = thread.liveRun;
+  return !thread.workflow?.runId && !run?.hermesRunId && !run?.deliveryCheck &&
+    ["codex", "claude", "agy"].includes(run?.provider) &&
+    [run.threadId, run.turnId].every(id => typeof id === "string" && id.trim());
+}
+
+// Match the existing 30-minute workflow read-back window. Missing timestamps
+// and stale snapshots are not grounds to contact a former executor.
+function needsCompletedDetails(thread, now = Date.now()) {
+  const run = thread.liveRun;
+  if (run?.status !== "completed" || run.error || Array.isArray(run.items) || !hasNativeBinding(thread)) return false;
+  if (typeof run.clientRequestId !== "string" || !run.clientRequestId.trim()) return false;
+  const session = thread.nativeSessions?.[run.provider];
+  if (session && session !== run.threadId) return false;
+  const age = now - Date.parse(run.completedAt || "");
+  return age >= 0 && age < 30 * 60_000;
+}
+
 function resumeWorkflows() {
   cleanupStaleLiveRunsOnBoot();
   const nowMs = Date.now();
+  const repairs = [];
   for (const t of readStore().threads) {
     if (t.liveRun?.status === "paused") continue;
     const check = t.liveRun?.deliveryCheck;
@@ -728,8 +748,9 @@ function resumeWorkflows() {
     }
     if (t.workflow?.runId && t.liveRun && !terminal(t.liveRun.status)) { watchWorkflow(t.id); continue; }
     const run = t.liveRun;
-    if (["starting", "running"].includes(run?.status) && run.turnId && run.threadId && !run.hermesRunId &&
-        ["codex", "claude", "agy"].includes(run.provider)) watchExistingTurn(t);
+    if (["starting", "running"].includes(run?.status) && hasNativeBinding(t)) watchExistingTurn(t);
+    if (needsCompletedDetails(t, nowMs)) repairs.push({ id:t.id, provider:run.provider, threadId:run.threadId, turnId:run.turnId,
+      clientRequestId:run.clientRequestId, completedAt:run.completedAt });
     // Run reached a terminal state just before a restart but its delivery read-back never ran: finish it once
     // (idempotent per runId, recent runs only, no notification — it may already have been sent before the restart).
     const doneMs = Date.parse(t.liveRun?.completedAt || "");
@@ -738,6 +759,29 @@ function resumeWorkflows() {
       finalizeWorkflowDelivery(t);
       saveThread(t);
     }
+  }
+  // Keep optional historical reads sequential so a restart cannot fan out
+  // one RPC per incomplete record. Re-check ownership before each read.
+  if (repairs.length) void repairCompletedDetails(repairs).catch(error => console.warn("[turn details]", error.message));
+}
+
+async function repairCompletedDetails(records, attempt = 0) {
+  const retry = [];
+  for (const record of records) {
+    const { id, ...expected } = record;
+    try {
+      const thread = readThread ? readThread(id) : readStore().threads.find(t => t.id === id);
+      if (!thread || !needsCompletedDetails(thread) ||
+          Object.keys(expected).some(key => thread.liveRun[key] !== expected[key])) continue;
+      if (await refreshThread(thread)) continue;
+    } catch (error) {
+      console.warn("[turn details]", error.message);
+    }
+    retry.push(record);
+  }
+  const delay = [1000, 10000, 60000, 300000, 600000][attempt];
+  if (retry.length && delay) {
+    setTimeout(() => void repairCompletedDetails(retry, attempt + 1), delay).unref();
   }
 }
 const steering = new Map();
@@ -767,7 +811,9 @@ function refreshThread(thread) {
    saveThread(thread);
    return;
  }
- if(!thread.liveRun?.turnId || (terminal(thread.liveRun.status) && Array.isArray(thread.liveRun.items)) || jobs.has(thread.id)) return;
+ const detailsOnly = needsCompletedDetails(thread);
+ if (jobs.has(thread.id) || (!detailsOnly &&
+     (!["starting", "running"].includes(thread.liveRun?.status) || !hasNativeBinding(thread)))) return;
  if (refreshing.has(thread.id)) return refreshing.get(thread.id);
  const expectedRun = structuredClone(thread.liveRun);
  const recovered = structuredClone(thread);
@@ -778,6 +824,17 @@ function refreshThread(thread) {
    const run = latest?.liveRun;
    if (!run || run.turnId !== expectedRun.turnId || run.threadId !== expectedRun.threadId
        || run.status !== expectedRun.status || run.clientRequestId !== expectedRun.clientRequestId) return;
+   if (run.provider !== expectedRun.provider || !hasNativeBinding(latest)) return;
+   if (detailsOnly) {
+     // Never replay completion, delivery, notifications, goals or the queue.
+     if (!needsCompletedDetails(latest) || run.completedAt !== expectedRun.completedAt ||
+         recovered.liveRun.status !== "completed" || recovered.liveRun.error) return;
+     run.items = recovered.liveRun.items;
+     const reply = recovered.turns.find(turn => turn.id === run.turnId && turn.role === "assistant");
+     if (reply && !priorIds.has(reply.id) && !latest.turns.some(turn => turn.id === reply.id)) latest.turns.push(reply);
+     saveThread(latest);
+     return true;
+   }
    // Don't rewrite the store or push the entire conversation for a clock tick.
    if (run.status === "running" && recovered.liveRun.status === "running" &&
        !run.connectionError && run.error === recovered.liveRun.error &&
@@ -1471,7 +1528,7 @@ export function createServer({workdaySource, guard}={}) {
         const rawLimit = searchParams.get("limit");
         const limit = rawLimit ? Number.parseInt(rawLimit, 10) : 80;
         const store = readStore();
-        return sendJson(res, 200, searchThreads(store.threads, q, { workspaceId, limit }));
+        return sendJson(res, 200, searchThreads(store.threads, q, { workspaceId, limit, snapshotKey }));
       }
 
       if (pathname === "/api/threads" && req.method === "GET") {
