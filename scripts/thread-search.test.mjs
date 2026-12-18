@@ -67,3 +67,19 @@ test("buildSnippet collapses whitespace and adds ellipsis when truncated", () =>
   assert.ok(snip.endsWith("…"));
   assert.ok(snip.includes("KEYWORD"));
 });
+
+test("mobile home never opens a cached conversation and valid links win on both layouts", async () => {
+  const { initialThreadId } = await import("../public/js/thread-utils.js");
+  const threads = [
+    { id: "old", workspaceId: "w", updatedAt: "2026-01-01" },
+    { id: "recent", workspaceId: "w", updatedAt: "2026-01-02" },
+    { id: "other", workspaceId: "other", updatedAt: "2026-01-03" },
+  ];
+  for (const requested of [null, "missing"]) {
+    assert.equal(initialThreadId(threads, "w", requested, true), null);
+    assert.equal(initialThreadId(threads, "w", requested, false), "recent");
+  }
+  for (const mobile of [true, false]) {
+    assert.equal(initialThreadId(threads, "w", "old", mobile), "old");
+  }
+});
