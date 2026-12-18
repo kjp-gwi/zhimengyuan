@@ -1006,3 +1006,38 @@ for (const id of ["follow", "follow-claude"]) {
     }
   });
 }
+
+test("Claude slot wait survives the stall window, then a silent running turn times out", async () => {
+  const thread = makeThread("slot", {activeProvider:"claude", nativeSessions:{claude:"session-slot"},
+    liveRun:{status:"starting",provider:"claude",items:[]}});
+  let release, acquiredAt;
+  const seen = [];
+  const started = Date.now();
+  await client.executeTurn(thread,"work","claude","test-model",null,()=>{
+    const turn = nativeTurns.find(t=>t.id===thread.liveRun.turnId);
+    if (!turn) return;
+    if (!turn.items.length) {
+      const item = {type:"dynamicToolCall",tool:"AcquireExecutionSlot",nativeToolCallId:"runner-slot:job-0123456789ab",status:"inProgress"};
+      turn.items.push(item);
+      release = setTimeout(()=>{ acquiredAt=Date.now(); item.status="completed"; },400);
+    }
+    seen.push(!!thread.liveRun.waitingForSlot);
+  },{pollIntervalMs:50,stallTimeoutMs:150});
+  clearTimeout(release);
+  assert.ok(seen.includes(true));
+  assert.ok(acquiredAt >= started + 350);
+  assert.ok(Date.now() - acquiredAt >= 145);
+  assert.equal(seen.at(-1),false);
+  assert.equal(thread.liveRun.status,"interrupted");
+});
+
+test("a slot deadline cannot become a successful Claude reply", async () => {
+  const item = {type:"dynamicToolCall",tool:"AcquireExecutionSlot",nativeToolCallId:"runner-slot:job-123456789abc",
+    status:"failed",aggregatedOutput:"queue_timeout"};
+  nativeTurns.push({id:"expired",threadId:"session-expired",status:"completed",items:[item]});
+  const t = {turns:[],liveRun:{provider:"claude",threadId:"session-expired",turnId:"expired",status:"running"}};
+  await client.recoverTurn(t);
+  assert.equal(t.liveRun.status,"failed");
+  assert.match(t.liveRun.error,/排队超时/);
+  assert.equal(t.turns.length,0);
+});
