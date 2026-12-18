@@ -880,7 +880,7 @@ function renderThreads() {
     }
 
     // Delivery / review state tag — distinguishes 单轮结束 from 验收通过 at a glance.
-    const tagStatus = ["review", "rejected", "verified", "confirmed", "interrupted", "unknown"].includes(listStatus) ? listStatus : "";
+    const tagStatus = waitingForSlot(thread.liveRun) ? "queued" : ["review", "rejected", "verified", "confirmed", "interrupted", "unknown"].includes(listStatus) ? listStatus : "";
     let stateTag = item.querySelector(".thread-state-tag");
     if (tagStatus) {
       if (!stateTag) {
@@ -890,7 +890,7 @@ function renderThreads() {
       }
       if (stateTag.dataset.status !== tagStatus) {
         stateTag.dataset.status = tagStatus;
-        stateTag.textContent = STATUS_LABELS[tagStatus];
+        stateTag.textContent = tagStatus === "queued" ? "等待执行" : STATUS_LABELS[tagStatus];
       }
     } else if (stateTag) {
       stateTag.remove();
@@ -1826,6 +1826,10 @@ function setRunText(element, text) {
   if (element.textContent !== text) element.textContent = text;
 }
 
+function waitingForSlot(run) {
+  return run?.status === "running" && run.waitingForSlot;
+}
+
 function renderRunProgress(thread) {
   const run = thread.liveRun;
   if (!run) {
@@ -1866,14 +1870,14 @@ function renderRunProgress(thread) {
   const [, dot, label] = summary.firstElementChild.children;
   dot.className = `cc-dot ${busy ? "running" : run.status === "failed" ? "failed" : "done"}`;
   setRunText(label, [
-    busy ? "执行中" : "工作步骤",
+    waitingForSlot(run) ? "等待执行" : run.status === "starting" ? "正在连接执行器" : busy ? "执行中" : "工作步骤",
     items.length ? ` · ${items.length} 步` : "",
     elapsedText,
     steeredCount ? ` · ⚡已合并 ${steeredCount} 条引导` : "",
     statusTag ? ` · ${statusTag}` : "",
   ].join(""));
   reconcileChildren(panel, [summary, items.length ? timeline : hint]);
-  setRunText(hint, run.status === "starting" ? "已发送，正在连接执行器…" : "等待执行器返回步骤…");
+  setRunText(hint, waitingForSlot(run) ? "执行位置可用后会自动开始，无需重复发送。" : run.status === "starting" ? "已发送，正在连接执行器…" : "等待执行器返回步骤…");
 
   // Keep visible steps attached across polls so the browser can anchor the reader's scroll.
   const nextSteps = new Map();
@@ -2698,7 +2702,7 @@ function updateRunStatus() {
   let text=submitting?'正在准备发送，尚未确认送达…':'';
   if(pendingSubmission && pendingSubmission.threadId===thread?.id)text=pendingSubmission.uncertain?'发送结果待确认，正在核对历史；请勿重复发送':'正在发送，尚未确认送达…';
   else if(run) {
-    const labels={starting:'',running:'',unknown:'连接暂时中断 · 结果待核对',completed:'本轮已结束（未验收）',failed:'执行失败',interrupted:'已中断'};
+    const labels={starting:'',running:waitingForSlot(run)?'Claude 排队中，空闲后自动开始':'',unknown:'连接暂时中断 · 结果待核对',completed:'本轮已结束（未验收）',failed:'执行失败',interrupted:'已中断'};
     text=run.connectionError?'状态同步暂时中断，正在重新连接；任务不会重复提交':(run.status in labels?labels[run.status]:'正在核对任务状态');
     if(run.error)text+=' · '+formatRunError(run.error);
     if(thread?.id && ['starting','running','completed','failed','interrupted','unknown'].includes(run.status)) text+=' · 对话 '+thread.id;
@@ -2835,7 +2839,7 @@ function threadFingerprint(t) {
     t.goal ? `${t.goal.status}:${t.goal.round}:${t.goal.maxRounds}` : "",
     deliverySignature(t.delivery),
     consultationSignature(t.consultation),
-    run ? `${run.status || ""}:${run.turnId || ""}:${run.error || ""}:${run.connectionError || ""}:${(run.steeredItems || []).length}:${items.length}:${itemSig}` : "",
+    run ? `${!!run.waitingForSlot}:${run.status || ""}:${run.turnId || ""}:${run.error || ""}:${run.connectionError || ""}:${(run.steeredItems || []).length}:${items.length}:${itemSig}` : "",
     t.workflow ? `${t.workflow.status || ""}:${wfSteps}` : "",
   ].join("|");
 }
@@ -2970,7 +2974,12 @@ async function sendMessage() {
         ...(quotedTurn?{quotedTurn}:{}),
       }),
     });
-    replaceThread(result.thread);pendingSubmission=null;
+    // A streamed state transition can beat the original "starting" response.
+    const seen = state.threads.find(t => t.id === threadId)?.liveRun;
+    const advanced = seen?.clientRequestId === requestId && seen.status !== "starting" &&
+      result.thread.liveRun?.status === "starting";
+    if (!advanced) replaceThread(result.thread);
+    pendingSubmission=null;
     input.value='';
     hideSuggestBanner();
     draftsByThread.delete(draftKey);
@@ -2992,7 +3001,10 @@ async function sendMessage() {
     else showToast('建立会话失败：'+error.message);
     renderMessages();
   } finally {
-    submitting=false;updateRunStatus();watchThread();
+    submitting=false;
+    updateRunStatus();
+    const run = activeThread()?.liveRun;
+    watchThread(run?.provider === "claude" && run.status === "starting");
   }
 }
 
