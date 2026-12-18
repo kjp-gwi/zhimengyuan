@@ -128,3 +128,13 @@ bash scripts/rescue/zhimengyuan-rescue.sh releases
 普通源码安装不会自动建立历史版本。命令行工具默认使用 `data/releases` 和 `data/current`。自定义部署请将前两项路径传给命令行工具，并与服务配置保持一致。网页收到 HTTP 202 仅表示请求已排队。实际切换、重启和健康检查需要独立部署服务。个人部署中的主机巡检和自动修复脚本未随公共源码分发。
 
 A source checkout starts without a release history. The CLI defaults to `data/releases` and `data/current`. For a custom layout, export the first two variables in your shell to match the server. HTTP 202 means the request is queued. A separate deployment worker must perform the switch, restart and health check. Host monitoring and repair scripts from the personal deployment are not included.
+
+## Conversation decisions and recovery
+
+The sidebar keeps unread replies separate from actions that still require attention. A conversation can be both unread and awaiting review. Today shows the number of distinct conversations requiring decisions. It displays three first and reveals the rest in batches. Archived conversations are excluded.
+
+POST /api/threads/{id}/delivery takes the current delivery id and action confirm or reject. Repeating the same human decision returns the saved thread with replayed=true and does not write or broadcast again. Stale IDs or opposing decisions return 409. Confirmation records receipt only. After an ambiguous response, the UI checks the original thread once without repeating the POST.
+
+POST /api/threads/{id}/resume requires expectedRun from recoveryKey in public/js/recovery.js. Only an identified failed or interrupted attempt with no pending work can be reset. A bound native session also requires a live read confirming the exact last turn failed or was interrupted. Without a native turn ID, only a definitive start rejection or a matched failed workflow is eligible. A missing confirmation, stale key, unresolved workflow or missing key returns 409. Refresh older clients before trying again. Restored text remains an unsent draft.
+
+SQLite summary views use the same revision snapshot as the expanded active thread. The database schema and the JSON fallback are unchanged.
