@@ -329,8 +329,14 @@ export async function recoverTurn(thread, { signal } = {}) {
     } catch { /* Native thread read remains the status authority. */ }
   }
   signal?.throwIfAborted();
+  // Only an explicit scheduler operation can suspend the no-progress timer.
+  // A quiet Claude turn without this marker is still subject to stall detection.
+  const slot = run.provider === 'claude' && items?.findLast(i =>
+    i.type === 'dynamicToolCall' && i.tool === 'AcquireExecutionSlot' &&
+    /^runner-slot:job-[a-f0-9]{12}$/.test(i.nativeToolCallId));
   run.items=displayItems(items);
   run.status=terminal(turn.status)?turn.status:'running';
+  run.waitingForSlot = run.status === 'running' && slot?.status === 'inProgress';
   run.checkedAt=new Date().toISOString();
   run.connectionError=null;
   const quotaError = run.provider === 'agy' && turn.status === 'completed'
@@ -338,8 +344,14 @@ export async function recoverTurn(thread, { signal } = {}) {
     : '';
   if (quotaError) run.status = 'failed';
   run.error=quotaError||turn.error?.message||turn.error||null;
+  if (terminal(run.status) && run.status !== 'interrupted' && slot?.status === 'failed') {
+    const reason = slot.aggregatedOutput;
+    run.status = reason === 'cancelled' ? 'interrupted' : 'failed';
+    run.error = reason === 'queue_timeout' ? 'Claude 排队超时，任务未执行'
+      : reason === 'cancelled' ? '已取消排队' : 'Claude 执行器准备失败，任务未执行';
+  }
   if (terminal(run.status)) run.completedAt ||= run.checkedAt;
-  if (turn.status==='completed' && !thread.turns.some(t=>t.id===turn.id)) {
+  if (turn.status==='completed' && slot?.status !== 'failed' && !thread.turns.some(t=>t.id===turn.id)) {
     const text=(turn.items||[]).filter(i=>i.type==='agentMessage').map(i=>i.text||'').join('\n');
     thread.turns.push({id:turn.id,role:'assistant',provider:run.provider,model:thread.activeModel,effort:thread.activeEffort||null,serviceTier:thread.activeServiceTier ?? null,
       content:text||'任务已结束，未返回文本回复。请查看实际工作步骤。',createdAt:run.checkedAt,nativeThreadId:run.threadId});
@@ -542,14 +554,15 @@ export async function executeTurn(thread, content, provider, model, effort, pers
   while (!terminal(thread.liveRun.status)) {
     if (signal?.aborted || shouldStop?.()) break;
     try {
+      const wasWaiting = thread.liveRun.waitingForSlot;
       await recoverTurn(thread, { signal });
       consecutiveErrors = 0;
       const nextFingerprint = itemsProgressFingerprint(thread.liveRun.items);
-      if (nextFingerprint !== lastFingerprint) {
+      if (nextFingerprint !== lastFingerprint || (wasWaiting && !thread.liveRun.waitingForSlot)) {
         lastFingerprint = nextFingerprint;
         lastProgressAt = Date.now();
         thread.liveRun.lastProgressAt = new Date(lastProgressAt).toISOString();
-      } else if (!terminal(thread.liveRun.status) && stallTimeoutMs > 0 && (Date.now() - lastProgressAt >= stallTimeoutMs)) {
+      } else if (!thread.liveRun.waitingForSlot && !terminal(thread.liveRun.status) && stallTimeoutMs > 0 && (Date.now() - lastProgressAt >= stallTimeoutMs)) {
         await cancelTurn(thread);
         const nowIso = new Date().toISOString();
         const mins = Math.max(1, Math.round(stallTimeoutMs / 60_000));
@@ -592,7 +605,7 @@ export async function executeTurn(thread, content, provider, model, effort, pers
     if (signal?.aborted || shouldStop?.()) break;
     const liveItems = thread.liveRun.items || [];
     const lastItem = liveItems[liveItems.length - 1];
-    const fp = `${thread.liveRun.status}|${thread.liveRun.error || ''}|${thread.liveRun.connectionError || ''}|${thread.turns.length}|${liveItems.length}|${lastItem?.id || ''}|${(lastItem?.text || '').length}`;
+    const fp = `${thread.liveRun.status}|${!!thread.liveRun.waitingForSlot}|${thread.liveRun.error || ''}|${thread.liveRun.connectionError || ''}|${thread.turns.length}|${liveItems.length}|${lastItem?.id || ''}|${(lastItem?.text || '').length}`;
     if (fp !== thread._lastPersistFp) {
       thread._lastPersistFp = fp;
       persist();
