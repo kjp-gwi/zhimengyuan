@@ -19,7 +19,11 @@ Workbench accepts Bearer-authenticated POST requests to /api/rpc with JSON field
 
 To recover a deleted item, open Quick jump → Restore queued task in the original conversation. Select the item and confirm. Restoring to an idle conversation can start execution immediately. Unverified steering stays on hold.
 
-Steer targets the current turn. A matching turn ID or an explicit steering acknowledgement confirms live delivery. An executor that returns `queued: true` owns the follow-up. When live steering is unavailable or explicitly rejected, the message stays first in the local queue. The browser checks conversation history after a lost response without repeating the submission.
+Codex 可尝试实时引导。Claude 和 AGY 的追加任务保留在本地队列，可用「优先执行」调整顺序。旧版已交给执行器的消息不会重发。原任务完成后 24 小时内，仅在同一会话能按原任务、顺序和完整纯文本核对时补回后续状态与回复。
+
+Claude and AGY use the persistent local queue. Run next changes ordering without sending an extra request. For legacy receipts, reconciliation requires the same session, parent turn, order and exact plain text within a 24-hour window. It never resubmits work.
+
+On Codex, Steer targets the current turn. A matching turn ID or an explicit steering acknowledgement confirms live delivery. An executor that returns `queued: true` owns the follow-up. When live steering is unavailable or explicitly rejected, the message stays first in the local queue. The browser checks conversation history after a lost response without repeating the submission.
 
 When the executor outcome is unknown the local queue holds that item, including after a restart. Check the conversation before removing an already received item or editing and sending it again. Removing a held item allows subsequent queued work to continue.
 
