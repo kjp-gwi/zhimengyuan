@@ -467,6 +467,16 @@ export async function syncAsyncFollowups(thread, options = {}) {
   return added;
 }
 
+export async function verifyNativeDirectory(thread, provider, threadId, signal, request = rpc) {
+  if (!threadId || !thread.worktreePath || provider !== thread.compareRole) throw new Error("对比目标绑定失效，请新建对比");
+  const prefix = provider === "codex" ? "" : "agent/";
+  const executor = provider === "agy" ? "antigravity" : provider;
+  const result = await request(prefix + "thread/read", { executor, threadId, includeTurns: false }, 8000, signal);
+  if (result?.thread?.id !== threadId || result.thread.cwd !== thread.worktreePath) {
+    throw new Error("未核实执行器工作目录，已停止提交");
+  }
+}
+
 export async function executeTurn(thread, content, provider, model, effort, persist, options = {}) {
   const executor=provider==='agy'?'antigravity':provider;
   const prefix=provider==='codex'?'':'agent/';
@@ -505,7 +515,9 @@ export async function executeTurn(thread, content, provider, model, effort, pers
     thread.nativeSessions[provider]=createdId; persist();
     return createdId;
   };
-  if (!threadId) {
+  if (thread.compareGroupId) {
+    await verifyNativeDirectory(thread, provider, threadId, signal);
+  } else if (!threadId) {
     threadId = await ensureThreadId();
   }
   // A tier set on turn/start sticks to the native thread. Clear it explicitly
@@ -519,7 +531,7 @@ export async function executeTurn(thread, content, provider, model, effort, pers
       persist();
     }
     return retryConnRefused(() => rpc(prefix+'turn/start', {
-      executor, threadId: tid, model, ...(eff ? {effort: eff} : {}),
+      executor, threadId: tid, model, ...(thread.compareGroupId ? { cwd: thread.worktreePath } : {}), ...(eff ? {effort: eff} : {}),
       ...(tier || reset ? {serviceTier: tier} : {}),
       input: [{type:'text', text: content}],
     }, startTimeoutMs, signal));
@@ -536,7 +548,7 @@ export async function executeTurn(thread, content, provider, model, effort, pers
       thread.activeEffort = null;
       persist();
       started = await startTurn(threadId, null);
-    } else if (provider !== 'agy' && /Unsupported native AGY configuration|unfinished or unknown task/i.test(errMsg)) {
+    } else if (!thread.compareGroupId && provider !== 'agy' && /Unsupported native AGY configuration|unfinished or unknown task/i.test(errMsg)) {
       delete thread.nativeSessions[provider];
       persist();
       try {
@@ -627,8 +639,11 @@ export async function executeTurn(thread, content, provider, model, effort, pers
     }
     if (signal?.aborted || shouldStop?.()) break;
     const liveItems = thread.liveRun.items || [];
-    const lastItem = liveItems[liveItems.length - 1];
-    const fp = `${thread.liveRun.status}|${!!thread.liveRun.waitingForSlot}|${thread.liveRun.error || ''}|${thread.liveRun.connectionError || ''}|${thread.turns.length}|${liveItems.length}|${lastItem?.id || ''}|${(lastItem?.text || '').length}`;
+    const run = thread.liveRun;
+    const fp = crypto.createHash('sha256').update(JSON.stringify([
+      run.turnId, run.status, run.waitingForSlot, run.error, run.connectionError,
+      thread.turns.length, liveItems, run.steeredItems,
+    ])).digest('hex');
     if (fp !== thread._lastPersistFp) {
       thread._lastPersistFp = fp;
       persist();
