@@ -19,9 +19,11 @@ After a WebUI restart, the server watches bound running turns without resubmitti
 
 ### Claude execution slots
 
-执行器可通过已有的工具事件报告调度状态。网页只在收到明确的等待信号时暂停无进展计时，取得执行位置后重新计时。排队仍计入执行器的总时限，停止操作仍然有效。
+Claude 的并发数量和超时规则由接入的执行器决定。页面显示「排队中」时，任务正在等待执行名额，仍可取消。支持双并发的执行器可以同时处理两个独立对话，让第三个任务等待。若执行器分别计算排队和执行时间，排队不会占用 CLI 的执行时间。同一会话的后续消息仍按顺序处理。
 
-A Claude runner may report slot acquisition through the existing stream-json tool lifecycle. Use a unique `AcquireExecutionSlot` operation with ID `runner-slot:job-` followed by 12 lowercase hex digits. Publish it before waiting and close it before starting the CLI. The adapter projects this as a `dynamicToolCall` with `nativeToolCallId`. Only `inProgress` pauses the stall timer. On release, the normal stall window starts afresh. Report acquisition failures as a failed operation with `queue_timeout`, `cancelled` or `worker_error`. The runner retains its overall deadline. Executors without this signal retain ordinary stall protection.
+The connected executor sets the concurrency limit and timeout policy. A two-slot executor can run two independent conversations while a third waits. When the executor uses separate queue and execution deadlines, the execution clock starts when it launches the CLI. Follow-up messages in the same conversation remain sequential.
+
+To report a wait, emit an `AcquireExecutionSlot` operation through the existing stream-json tool lifecycle. Use a unique ID of `runner-slot:job-` followed by 12 lowercase hex digits. Open the operation before waiting and close it before starting the CLI. The adapter projects it as a `dynamicToolCall` with `nativeToolCallId`. Only `inProgress` pauses the WebUI stall timer. Acquiring a slot starts a fresh stall window. Users can cancel while waiting. Report acquisition failures as a failed operation with `queue_timeout`, `cancelled` or `worker_error`. Executors without this signal retain ordinary stall protection.
 
 ### Steering queued messages
 
