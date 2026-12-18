@@ -756,7 +756,8 @@ function renderThreads() {
         if (actBtn) {
           e.stopPropagation();
           const act = actBtn.dataset.act;
-          if (act === "pin") void togglePinThread(cur);
+          if (act === "rename") startInlineRename(cur, titleEl);
+          else if (act === "pin") void togglePinThread(cur);
           else if (act === "archive") void archiveThread(cur);
           else if (act === "unarchive") void unarchiveThread(cur);
           else if (act === "delete") void deleteThread(cur);
@@ -843,7 +844,7 @@ function renderThreads() {
     const actionsEl = item.querySelector(".thread-item-actions");
     if (actionsEl.dataset.actionsKey !== actionsKey) {
       actionsEl.dataset.actionsKey = actionsKey;
-      actionsEl.innerHTML = `${
+      actionsEl.innerHTML = `<button type="button" hidden data-act="rename" aria-label="重命名对话标题"></button>${
         isArchived
           ? `<button type="button" class="thread-act-btn" data-act="unarchive" data-tooltip="取消归档" aria-label="取消归档">↩</button>`
           : `<button type="button" class="thread-act-btn${thread.pinned ? " pinned" : ""}" data-act="pin" data-tooltip="${thread.pinned ? "取消置顶" : "置顶对话"}" aria-label="${thread.pinned ? "取消置顶" : "置顶对话"}">★</button>
@@ -4696,7 +4697,7 @@ function startInlineRename(thread, titleEl) {
 
   let finished = false;
   const restore = (text) => {
-    titleEl.textContent = text;
+    if (input.parentElement === titleEl) titleEl.textContent = text;
   };
   const commit = async () => {
     if (finished) return;
@@ -4714,6 +4715,7 @@ function startInlineRename(thread, titleEl) {
       });
       const idx = state.threads.findIndex((t) => t.id === updated.id);
       if (idx >= 0) state.threads[idx] = updated;
+      restore(updated.title);
       renderThreads();
       if (state.activeThreadId === updated.id) $("thread-title").textContent = updated.title;
       showToast("对话标题已更新");
@@ -4732,6 +4734,7 @@ function startInlineRename(thread, titleEl) {
   input.addEventListener("dblclick", (e) => e.stopPropagation());
   input.addEventListener("keydown", (e) => {
     e.stopPropagation();
+    if (e.isComposing || e.keyCode === 229) return;
     if (e.key === "Enter") {
       e.preventDefault();
       void commit();

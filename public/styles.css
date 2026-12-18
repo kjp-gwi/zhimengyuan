@@ -1435,7 +1435,7 @@ body {
     left: 0;
     bottom: 0;
     z-index: 50;
-    width: min(86vw, 330px);
+    width: clamp(min(310px, 100vw - 24px), 86vw, 330px);
     min-width: 0;
     max-width: 330px;
     padding-top: var(--safe-top);
@@ -1444,7 +1444,7 @@ body {
     pointer-events: auto;
   }
   .app-shell[data-sidebar-collapsed="true"] .sidebar {
-    width: min(86vw, 330px);
+    width: clamp(min(310px, 100vw - 24px), 86vw, 330px);
     border-right-color: var(--border);
     pointer-events: auto;
   }
