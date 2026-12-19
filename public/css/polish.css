@@ -564,7 +564,21 @@ body.has-wallpaper .main-pane::before {
   flex: 1 1 200px;
 }
 .composer-entry { display: contents; }
+.auto-assist {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  color: var(--text);
+  font-size: 13px;
+  cursor: pointer;
+}
+.auto-assist input { margin: 0; accent-color: var(--accent); width: 16px; height: 16px; }
+.sheet-assist { color: var(--text-dim); font-size: 12px; line-height: 1.5; }
+.sheet-assist .auto-assist { min-height: 44px; font-size: 15px; }
+.auto-assist.hidden, .sheet-assist.hidden { display: none; }
 .composer-mode-row {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -823,7 +837,7 @@ body.has-wallpaper .main-pane::before {
     column-gap: 6px;
   }
   .composer-mode-row { display: contents; }
-  .composer-mode-row .mode-tab { display: none; }
+  .composer-mode-row .mode-tab, .composer-mode-row .auto-assist { display: none; }
   #goal-config-row { grid-area: config; }
   #goal-max-rounds { width: auto; }
   #goal-max-rounds, #goal-criteria-input { min-height: 44px; font-size: 16px; }
