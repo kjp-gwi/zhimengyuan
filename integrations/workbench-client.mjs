@@ -1,3 +1,4 @@
+import { uncertain } from "../lib/execution-state.mjs";
 import { modelServiceTiers } from '../lib/effort.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -30,12 +31,20 @@ async function read(endpoint, body, timeoutMs = 30000, signal) {
   const response = await fetch(base + endpoint, {headers:headers(), method:body ? 'POST':'GET',
     body:body ? JSON.stringify(body):undefined, signal:combineSignals(timeoutMs, signal)});
   const data = await response.json();
-  if (!response.ok || data.error) { const err = new Error(typeof data.error === 'string' ? data.error : JSON.stringify(data.error || response.status)); err.httpStatus = response.status; if (response.status >= 400 && response.status < 500 || data.error) err.definitive = true; throw err; }
+  if (!response.ok || data.error) {
+    const err = new Error(typeof data.error === 'string' ? data.error : JSON.stringify(data.error || response.status));
+    err.httpStatus = response.status;
+    const rejected = [400,401,403,404,422,429].includes(response.status) ||
+      (response.ok && data.type === "rpc/error" && /RESOURCE_EXHAUSTED|invalid (model|input)|unsupported (model|effort)/i.test(err.message));
+    err.definitive = rejected || (response.status === 409 && body?.method?.endsWith("turn/steer") &&
+      /No trusted running turn to steer/i.test(err.message));
+    throw err;
+  }
   return data;
 }
 export async function rpc(method, params={}, timeoutMs = 30000, signal) {
   const reply = await read('/api/rpc', {id:crypto.randomUUID(), method, params}, timeoutMs, signal);
-  if (reply.type !== 'rpc/result') { const error=new Error(JSON.stringify(reply.error || reply)); error.definitive=true; throw error; }
+  if (reply.type !== 'rpc/result') { const error=new Error(JSON.stringify(reply.error || reply)); throw error; }
   return reply.result;
 }
 function normalizeExpiryDate(value) {
@@ -347,10 +356,28 @@ async function readNativeTurn(run, executor, signal) {
 
 export async function recoverTurn(thread, { signal } = {}) {
   const run=thread.liveRun;
+  if (run?.attemptId && !run.turnId && run.threadId) {
+    const result = await rpc((run.provider === 'codex' ? '' : 'agent/') + 'workbench/attempt/read', {attemptId:run.attemptId, threadId:run.threadId, executor:run.provider === "agy" ? "antigravity" : run.provider}, 5000, signal);
+    if (result?.attemptId !== run.attemptId || result.threadId !== run.threadId || uncertain(result)) return false;
+    if (result.startRejected === true && !result.turnId) {
+      Object.assign(run,{status:"failed",startRejected:true,outcomeUnknown:false,
+        completedAt:new Date().toISOString(),error:"执行器确认设置失败，任务未启动"});
+      return true;
+    }
+    if (!result.turnId) return false;
+    run.turnId = result.turnId;
+  }
   if (!run?.turnId || (terminal(run.status) && Array.isArray(run.items))) return false;
   const executor=run.provider==='agy'?'antigravity':run.provider;
   const turn = await readNativeTurn(run, executor, signal);
-  if (!turn) return false;
+  if (!turn || (turn.threadId && turn.threadId !== run.threadId)) return false;
+  run.outcomeUnknown = uncertain(turn);
+  if (run.outcomeUnknown) {
+    run.status = "unknown";
+    run.checkedAt = new Date().toISOString();
+    run.error = turn.error?.message || "原执行器尚未确认结果";
+    return true;
+  }
   // A partial upstream snapshot cannot fill missing terminal details.
   if (run.status === "completed" && (turn.status !== "completed" || !Array.isArray(turn.items) ||
       !turn.items.some(item => item?.type === "agentMessage" && typeof item.text === "string" && item.text.trim()) ||
@@ -535,11 +562,17 @@ export async function executeTurn(thread, content, provider, model, effort, pers
       thread.tierOverrides[provider] = tid;
       persist();
     }
-    return retryConnRefused(() => rpc(prefix+'turn/start', {
-      executor, threadId: tid, model, ...(thread.compareGroupId ? { cwd: thread.worktreePath } : {}), ...(eff ? {effort: eff} : {}),
-      ...(tier || reset ? {serviceTier: tier} : {}),
-      input: [{type:'text', text: content}],
-    }, startTimeoutMs, signal));
+    Object.assign(thread.liveRun, { threadId: tid, submittedAt: new Date().toISOString() });
+    return retryConnRefused(() => {
+      persist();
+      if (thread.liveRun.stopRequestedAt) throw Object.assign(new Error("已在提交前停止"), {definitive:true});
+      return rpc(prefix+'turn/start', {
+        ...(thread.liveRun.attemptId ? {attemptId:thread.liveRun.attemptId, workspaceId:thread.workspaceId} : {}),
+        executor, threadId: tid, model, ...(thread.compareGroupId ? { cwd: thread.worktreePath } : {}), ...(eff ? {effort: eff} : {}),
+        ...(tier || reset ? {serviceTier: tier} : {}),
+        input: [{type:'text', text: content}],
+      }, startTimeoutMs, signal);
+    });
   };
   let started;
   try {
@@ -550,44 +583,26 @@ export async function executeTurn(thread, content, provider, model, effort, pers
       if (/temporarily unavailable/i.test(errMsg)) {
         markModelEffortUnsupported(provider, model);
       }
-      thread.activeEffort = null;
-      persist();
-      started = await startTurn(threadId, null);
-    } else if (!thread.compareGroupId && provider !== 'agy' && /Unsupported native AGY configuration|unfinished or unknown task/i.test(errMsg)) {
-      delete thread.nativeSessions[provider];
-      persist();
-      try {
-        threadId = await ensureThreadId();
-        started = await startTurn(threadId, effort);
-      } catch (retryErr) {
-        const retryMsg = String(retryErr?.message || retryErr || '');
-        if (provider === 'agy' && effort && /Antigravity session model settings are temporarily unavailable|Native AGY configuration value unavailable/i.test(retryMsg)) {
-          if (/temporarily unavailable/i.test(retryMsg)) {
-            markModelEffortUnsupported(provider, model);
-          }
-          thread.activeEffort = null;
-          persist();
-          started = await startTurn(threadId, null);
-        } else {
-          delete thread.nativeSessions[provider];
-          persist();
-          throw retryErr;
-        }
-      }
-    } else {
-      throw err;
+      err.definitive = true;
     }
+    throw err;
   }
   const turnId=started.turn?.id;
-  if (!turnId) throw new Error('未取得原生任务编号，结果待核对');
+  if (started.threadId && started.threadId !== threadId) throw new Error('启动回执的会话不符');
+  if (started.outcomeUnknown || !turnId) throw new Error('未取得原生任务编号，结果待核对');
   if (!thread.activeServiceTier && thread.tierOverrides) delete thread.tierOverrides[provider];
   const startedAtMs = Date.now();
-  Object.assign(thread.liveRun,{provider,threadId,turnId,status:'running',checkedAt:new Date(startedAtMs).toISOString(),lastProgressAt:new Date(startedAtMs).toISOString()});
+  Object.assign(thread.liveRun,{provider,threadId,turnId,status:'running',startedAt:new Date(startedAtMs).toISOString(),checkedAt:new Date(startedAtMs).toISOString(),lastProgressAt:new Date(startedAtMs).toISOString()});
   if (signal?.aborted) {
     await cancelTurn(thread);
     return;
   }
   persist();
+  if (thread.liveRun.stopRequestedAt && !thread.liveRun.cancelSentAt) {
+    thread.liveRun.cancelSentAt = new Date().toISOString();
+    persist();
+    await cancelTurn(thread);
+  }
   let consecutiveErrors = 0;
   let lastFingerprint = itemsProgressFingerprint(thread.liveRun.items);
   let lastProgressAt = startedAtMs;
@@ -596,37 +611,26 @@ export async function executeTurn(thread, content, provider, model, effort, pers
     try {
       const wasWaiting = thread.liveRun.waitingForSlot;
       await recoverTurn(thread, { signal });
+      if (thread.liveRun.status === 'unknown') { persist(); break; }
       consecutiveErrors = 0;
       const nextFingerprint = itemsProgressFingerprint(thread.liveRun.items);
       if (nextFingerprint !== lastFingerprint || (wasWaiting && !thread.liveRun.waitingForSlot)) {
+        if (thread.liveRun.items?.length) thread.liveRun.firstProgressAt ||= new Date().toISOString();
         lastFingerprint = nextFingerprint;
         lastProgressAt = Date.now();
         thread.liveRun.lastProgressAt = new Date(lastProgressAt).toISOString();
       } else if (!thread.liveRun.waitingForSlot && !terminal(thread.liveRun.status) && stallTimeoutMs > 0 && (Date.now() - lastProgressAt >= stallTimeoutMs)) {
-        await cancelTurn(thread);
         const nowIso = new Date().toISOString();
-        const mins = Math.max(1, Math.round(stallTimeoutMs / 60_000));
-        thread.liveRun.status = 'interrupted';
-        thread.liveRun.completedAt ||= nowIso;
-        thread.liveRun.error = `任务超过 ${mins} 分钟无新进展，已自动中止并释放会话锁`;
-        const partialText = (thread.liveRun.items || [])
-          .filter((i) => i.type === 'agentMessage' && i.text)
-          .map((i) => i.text)
-          .join('\n')
-          .trim();
-        if (partialText && !thread.turns.some((t) => t.id === turnId)) {
-          thread.turns.push({
-            id: turnId,
-            role: 'assistant',
-            provider,
-            model: thread.activeModel,
-            effort: thread.activeEffort || null,
-            serviceTier: thread.activeServiceTier ?? null,
-            content: `${partialText}\n\n> ⚠️ ${thread.liveRun.error}`,
-            createdAt: nowIso,
-            nativeThreadId: threadId,
-          });
+        if (!thread.liveRun.cancelSentAt) {
+          thread.liveRun.cancelSentAt = nowIso;
+          thread.liveRun.stopRequestedAt ||= nowIso;
+          persist();
+          await cancelTurn(thread);
         }
+        const mins = Math.max(1, Math.round(stallTimeoutMs / 60_000));
+        thread.liveRun.status = 'unknown';
+        thread.liveRun.stopRequestedAt ||= nowIso;
+        thread.liveRun.error = `任务超过 ${mins} 分钟无新进展，停止结果待核对`;
         persist();
         break;
       }

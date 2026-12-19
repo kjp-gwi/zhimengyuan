@@ -1,3 +1,4 @@
+import { uncertain, settled } from "../lib/execution-state.mjs";
 // Bridge from the zhimengyuan WebUI to the Hermes orchestrator service (127.0.0.1:8910).
 // The WebUI keeps its local regex rules only as a degraded fallback when Hermes is unreachable.
 const base = process.env.HERMES_API_URL || '';
@@ -86,6 +87,22 @@ export function subscribeHermesEvents(onEvent, { signal, onStatusChange } = {}) 
 export function applyRun(thread, run) {
   const now = new Date().toISOString();
   const safeRun = run && typeof run === 'object' ? run : {};
+  if (thread.liveRun?.attemptId || thread.liveRun?.status === "paused") return false;
+  if (safeRun.id && thread.workflow?.runId && safeRun.id !== thread.workflow.runId) return false;
+  if (safeRun.id && safeRun.id === thread.liveRun?.hermesRunId && settled(thread.liveRun)) {
+    if (["running","planning"].includes(safeRun.status) || uncertain(safeRun)) return true;
+    if (thread.workflow?.status && thread.workflow.status !== safeRun.status) {
+      thread.workflow.conflictingReceipt = {status:safeRun.status,checkedAt:now};
+      thread.liveRun.status = "unknown";
+      thread.liveRun.outcomeUnknown = true;
+      return false;
+    }
+  }
+  if (thread.workflow?.conflictingReceipt) return false;
+  if (uncertain(safeRun) || !["planning","running","completed","partial","failed","interrupted","cancelled"].includes(safeRun.status)) {
+    thread.liveRun = {...thread.liveRun,status:"unknown",outcomeUnknown:true,checkedAt:now};
+    return false;
+  }
   const steps = Array.isArray(safeRun.steps) ? safeRun.steps : [];
   const events = Array.isArray(safeRun.events) ? safeRun.events : [];
   const runId = safeRun.id || thread.workflow?.runId || 'unknown';
@@ -95,7 +112,7 @@ export function applyRun(thread, run) {
   thread.workflow.status = safeRun.status || 'unknown';
   thread.workflow.planner = safeRun.planner;
   const busy = ['planning', 'running'].includes(safeRun.status);
-  const uiStatus = busy ? 'running' : (safeRun.status === 'completed' ? 'completed' : safeRun.status === 'interrupted' ? 'interrupted' : 'failed');
+  const uiStatus = busy ? 'running' : (safeRun.status === 'completed' ? 'completed' : ['cancelled','interrupted'].includes(safeRun.status) ? 'interrupted' : 'failed');
   let runError = null;
   if (!busy && uiStatus === 'failed') {
     const failedStep = steps.find((s) => s?.status === 'failed' && s?.error);
@@ -104,7 +121,7 @@ export function applyRun(thread, run) {
       || (safeRun.summary ? String(safeRun.summary).split('\n').find((l) => l.trim()) : null)
       || null;
   }
-  thread.liveRun = { ...(thread.liveRun || {}), provider: 'hermes', hermesRunId: runId, status: uiStatus, error: runError, checkedAt: now,
+  thread.liveRun = { ...(thread.liveRun || {}), provider: 'hermes', hermesRunId: runId, status: uiStatus, outcomeUnknown:false, error: runError, checkedAt: now,
     items: [
       { id: `${runId}-plan`, type: 'plan', status: busy ? 'inProgress' : 'completed', title: `Hermes 编排（${safeRun.planner || '规划中'}）`,
         steps: steps.map((s) => ({ step: `${s.order}. ${s.label} → ${s.providerName || s.provider || '待分配'}${s.attempts?.length > 1 ? `（尝试 ${s.attempts.length} 次）` : ''}`, status: s.status || 'pending' })) },
@@ -120,7 +137,7 @@ export function applyRun(thread, run) {
     }
   }
   if (!busy && !thread.turns.some((t) => t.id === `turn-${runId}-final`)) {
-    const head = { completed: '✅ **Hermes 工作流完成**', partial: '⚠️ **Hermes 工作流部分完成**', interrupted: '⏸ **Hermes 工作流被中断**' }[safeRun.status] || '❌ **Hermes 工作流失败**';
+    const head = { completed: '✅ **Hermes 工作流完成**', partial: '⚠️ **Hermes 工作流部分完成**', cancelled: '⏸ **Hermes 工作流已取消**', interrupted: '⏸ **Hermes 工作流被中断**' }[safeRun.status] || '❌ **Hermes 工作流失败**';
     thread.turns.push({ id: `turn-${runId}-final`, role: 'system', provider: 'system', content: `${head}\n\n${safeRun.summary || safeRun.error || ''}`, createdAt: now });
     thread.liveRun.completedAt = now;
   }
