@@ -124,6 +124,13 @@ export function executionDetails(turn) {
   const ids = document.createElement("div");
   ids.dataset.i18nIgnore = "";
   ids.textContent = [turn.clientRequestId,turn.execution.attemptId].filter(Boolean).join(" · ");
-  details.append(summary,durations,ids);
+  details.append(summary,durations);
+  const labels = {completed:"已完成", unused:"未采用", failed:"失败", interrupted:"已中断", unknown:"待核对"};
+  for (const stage of turn.execution.stages || []) {
+    const line = document.createElement("div");
+    line.textContent = [stage.label, stage.model, labels[stage.status] || "待核对"].join(" · ");
+    details.append(line);
+  }
+  details.append(ids);
   return details;
 }
