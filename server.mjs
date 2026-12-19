@@ -93,6 +93,7 @@ function resolveReleasedAt(fallback) {
   return fallback;
 }
 
+import {agyPool} from './integrations/workbench-client.mjs';
 import {handlePool} from './lib/claude-pool.mjs';
 const poolSocket=process.env.CLAUDE_POOL_SOCKET;
 const BUILD_INFO = {
@@ -1500,6 +1501,10 @@ export function createServer({workdaySource, guard}={}) {
         };
       };
 
+      if (pathname === '/api/agy-pool') {
+        return await handlePool(req,res,{path:poolSocket && 'agy',provider:'agy',authorized:isTerminalAuthorized,
+          publicBaseUrl:PUBLIC_BASE_URL,lookup,query:searchParams},(_,payload)=>agyPool(payload));
+      }
       if (pathname === '/api/claude-pool') {
         return await handlePool(req,res,{path:poolSocket,authorized:isTerminalAuthorized,publicBaseUrl:PUBLIC_BASE_URL,lookup,query:searchParams});
       }
