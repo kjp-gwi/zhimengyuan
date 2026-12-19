@@ -507,6 +507,7 @@ export async function verifyNativeDirectory(thread, provider, threadId, signal, 
   if (result?.thread?.id !== threadId || result.thread.cwd !== thread.worktreePath) {
     throw new Error("未核实执行器工作目录，已停止提交");
   }
+  return result.thread;
 }
 
 export async function executeTurn(thread, content, provider, model, effort, persist, options = {}) {
@@ -547,10 +548,24 @@ export async function executeTurn(thread, content, provider, model, effort, pers
     thread.nativeSessions[provider]=createdId; persist();
     return createdId;
   };
+  let nativeThread;
   if (thread.compareGroupId) {
-    await verifyNativeDirectory(thread, provider, threadId, signal);
+    nativeThread = await verifyNativeDirectory(thread, provider, threadId, signal);
   } else if (!threadId) {
     threadId = await ensureThreadId();
+  } else if (provider === 'codex') {
+    const info = await retryConnRefused(() => rpc('thread/read', {threadId, includeTurns: false}, startTimeoutMs, signal));
+    nativeThread = info?.thread;
+    if (nativeThread?.id !== threadId) throw new Error('无法核实原会话，已停止提交');
+  }
+  // A persisted Codex thread may be absent from memory after an executor restart.
+  // Restore it before creating an attempt upstream. Never replay a submitted turn.
+  if (provider === 'codex' && nativeThread?.status?.type === 'notLoaded') {
+    const resumed = await retryConnRefused(() => rpc('thread/resume', {threadId, excludeTurns: true}, startTimeoutMs, signal));
+    if (resumed?.thread?.id !== threadId || resumed.thread.status?.type === 'notLoaded' ||
+        (thread.compareGroupId && resumed.thread.cwd !== thread.worktreePath)) {
+      throw new Error('原会话恢复未确认，已停止提交');
+    }
   }
   // A tier set on turn/start sticks to the native thread. Clear it explicitly
   // when returning to automatic speed, even after switching providers.
