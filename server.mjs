@@ -93,7 +93,10 @@ function resolveReleasedAt(fallback) {
   return fallback;
 }
 
+import {handlePool} from './lib/claude-pool.mjs';
+const poolSocket=process.env.CLAUDE_POOL_SOCKET;
 const BUILD_INFO = {
+  ...(poolSocket ? {claudePool:true} : {}),
   version: `v${JSON.parse(fs.readFileSync(path.join(__dirname, "package.json"), "utf8")).version}`,
   releasedAt: resolveReleasedAt(""),
 };
@@ -1497,6 +1500,9 @@ export function createServer({workdaySource, guard}={}) {
         };
       };
 
+      if (pathname === '/api/claude-pool') {
+        return await handlePool(req,res,{path:poolSocket,authorized:isTerminalAuthorized,publicBaseUrl:PUBLIC_BASE_URL,lookup,query:searchParams});
+      }
       if (pathname === "/api/quotas/subscription-expiry" && req.method === "PATCH") {
         const body = await readJsonBody(req);
         const provider = String(body?.provider || "").trim().toLowerCase();
