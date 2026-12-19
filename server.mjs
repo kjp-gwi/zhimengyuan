@@ -1,3 +1,5 @@
+import { activeSnapshot } from "./lib/active-snapshot.mjs";
+import { uncertain, settled, blockReason, recordState, nextCheck } from "./lib/execution-state.mjs";
 import { recoveryKey } from "./public/js/recovery.js";
 import { isDeepStrictEqual } from "node:util";
 import { replyGroups, reconcileReplies } from "./lib/queued-replies.mjs";
@@ -152,7 +154,9 @@ function broadcastEvent(type, payload) {
   if (sseClients.size === 0) return;
   let frames;
   try {
-    frames = eventFrames(type, payload);
+    const onlyTail = type === "thread.updated" && payload?.thread?.turns?.length > 30 &&
+      [...sseClients.values()].every(view => view.recent);
+    frames = eventFrames(type, payload, onlyTail);
   } catch {
     return;
   }
@@ -176,7 +180,12 @@ function decisionSnapshot(id) {
   return { store: { ...store, threads }, thread };
 }
 
+function lookup(id) {
+  return readThread ? readThread(id) : readStore().threads.find(t => t.id === id);
+}
+
 function saveThread(thread) {
+  recordState(thread);
   const store = readStore();
   const i = store.threads.findIndex(t => t.id === thread.id);
   if (i >= 0) {
@@ -242,11 +251,12 @@ function deferDelivery(thread, result, kind, turnId) {
 }
 
 function completeDelivery(threadId, id, delivery) {
-  const thread = readStore().threads.find(t => t.id === threadId);
+  const thread = lookup(threadId);
   const run = thread?.liveRun;
   const marker = run?.deliveryCheck;
   if (!marker || marker.id !== id) return;
   delete run.deliveryCheck;
+  run.deliveryCheckedAt = new Date().toISOString();
   const { kind, turnId, requestId, nativeTurnId, runId, goalId } = marker;
   const turn = turnId && thread.turns.find(t => t.id === turnId);
   if (run.status !== "completed" || run.clientRequestId !== requestId || run.turnId !== nativeTurnId ||
@@ -280,7 +290,7 @@ function completeDelivery(threadId, id, delivery) {
 function finalizeRun(threadId) {
   const thread = readStore().threads.find((t) => t.id === threadId);
   const run = thread?.liveRun;
-  if (!run || !terminal(run.status) || !run.clientRequestId || run.hermesRunId) return;
+  if (!run || !settled(run) || !run.clientRequestId || run.hermesRunId) return;
   if (run.finalizedFor === run.clientRequestId) return;
   run.finalizedFor = run.clientRequestId;
   const isGoalRound = thread.goal && String(run.clientRequestId).startsWith(`goal-${thread.goal.id}-`);
@@ -331,7 +341,7 @@ function finalizeWorkflowDelivery(thread) {
   if (finalTurn) finalTurn.delivery = { ...delivery };
 }
 
-function launchThreadTurn(thread, item) {
+function launchThreadTurn(thread, item, claimStore) {
   const { content: rawContent, provider: nextProvider, model: nextModel, effort: nextEffort, clientRequestId: requestId, attachments = [], quotedTurn = null, forceContext = false, knowledgeRefs = [] } = item;
   const now = new Date().toISOString();
   const hasWikiLinks = String(rawContent || "").includes("[[") || (Array.isArray(knowledgeRefs) && knowledgeRefs.length > 0);
@@ -412,9 +422,13 @@ function launchThreadTurn(thread, item) {
     const i = store.threads.findIndex((t) => t.id === thread.id);
     if (i < 0) return;
     const cur = store.threads[i];
-    if (cur.liveRun?.status === "interrupted") return;
+    if (cur.liveRun?.status === "interrupted" || cur.liveRun?.attemptId !== thread.liveRun?.attemptId) return;
     if (cur.liveRun?.clientRequestId && cur.liveRun.clientRequestId !== requestId) return;
+    for (const field of ["stopRequestedAt","cancelSentAt","cancelError"]) {
+      if (cur.liveRun?.[field]) thread.liveRun[field] = cur.liveRun[field];
+    }
     thread.queuedTurns = cur.queuedTurns || [];
+    recordState(thread);
     thread.deletedQueuedTurns = cur.deletedQueuedTurns || [];
     thread.goal = cur.goal ?? thread.goal;
     carryConsultation(cur, thread);
@@ -446,15 +460,15 @@ function launchThreadTurn(thread, item) {
     writeStore(store, { type: "thread.updated", payload: { thread } });
   };
   const stopController = new AbortController();
+
+  thread.liveRun = { status: 'starting', provider: nextProvider, clientRequestId: requestId, acceptedAt: now, queuedAt:item.queuedAt, attemptId:crypto.randomUUID(), items: [] };
+  if (claimStore) {
+    recordState(thread);
+    writeStore(claimStore, { type:"thread.updated", payload:{thread} });
+  } else saveThread(thread);
   stopSignals.set(thread.id, stopController);
-  thread.liveRun = { status: 'starting', provider: nextProvider, clientRequestId: requestId, acceptedAt: now, items: [] };
-  saveThread(thread);
   const attSuffix = buildAttachmentPromptSuffix(attachments);
   const buildPrompt = (ctx) => (ctx ? ctx + '\n\n本次请求（以此为准）：\n' : '') + knowledgePrefix + quotePrefix + content + attSuffix;
-  const clearProviderSession = () => {
-    if (thread.nativeSessions?.[nextProvider]) delete thread.nativeSessions[nextProvider];
-    if (thread.providerThreads?.[nextProvider]) delete thread.providerThreads[nextProvider];
-  };
   const task = (async () => {
     const prompt = buildPrompt(context);
     try {
@@ -470,17 +484,16 @@ function launchThreadTurn(thread, item) {
       await executeTurn(thread, effectivePrompt, nextProvider, nextModel, nextEffort, persist, { signal: stopController.signal });
     } catch (error) {
       const failMsg = String(error?.message || error || '');
-      const isDefinitivePreStart = !thread.liveRun.turnId;
-      // Transport failures can lose an accepted start. Only a definitive rejection
-      // permits detaching a session when no native turn id was received.
-      if (isDefinitivePreStart && error?.definitive === true) thread.liveRun.startRejected = true;
-      thread.liveRun.status = terminal(thread.liveRun.status) ? thread.liveRun.status : ((error?.definitive || isDefinitivePreStart) ? 'failed' : 'unknown');
-      if (terminal(thread.liveRun.status)) thread.liveRun.completedAt ||= new Date().toISOString();
-      thread.liveRun.updatedAt = new Date().toISOString();
-      thread.liveRun.error = failMsg;
-      if (nextProvider !== 'agy' && /unfinished or unknown task|Execution outcome unknown|Unsupported native AGY configuration/i.test(failMsg)) {
-        clearProviderSession();
+      const run = thread.liveRun;
+      const rejected = !run.turnId && (!run.submittedAt || error?.definitive === true) && !uncertain({error: failMsg});
+      if (rejected) {
+        run.startRejected = true;
+        delete run.threadId;
       }
+      if (!terminal(run.status)) run.status = rejected ? "failed" : "unknown";
+      if (terminal(run.status)) run.completedAt ||= new Date().toISOString();
+      run.updatedAt = new Date().toISOString();
+      run.error = failMsg;
       persist();
     }
   })()
@@ -488,7 +501,9 @@ function launchThreadTurn(thread, item) {
       if (jobs.get(thread.id) !== task) return;
       jobs.delete(thread.id);
       if (stopSignals.get(thread.id) === stopController) stopSignals.delete(thread.id);
-      if (readStore().threads.find((t) => t.id === thread.id)?.liveRun?.clientRequestId === requestId) finalizeRun(thread.id);
+      if (lookup(thread.id)?.liveRun?.clientRequestId === requestId) finalizeRun(thread.id);
+      const current = lookup(thread.id);
+      if (uncertain(current?.liveRun)) watchExistingTurn(current);
       // Evaluate this goal round before a queued user turn replaces liveRun (the round is never skipped or mis-attributed).
       advanceGoalIfNeeded(thread.id);
       drainQueuedTurn(thread.id);
@@ -524,7 +539,7 @@ function advanceGoalIfNeeded(threadId) {
   const thread = store.threads.find((t) => t.id === threadId);
   if (!thread || thread.liveRun?.deliveryCheck || thread.goal?.status !== "running") return;
   const run = thread.liveRun;
-  if (!run || !terminal(run.status)) return;
+  if (!run || !settled(run)) return;
   const pause = (reason) => {
     thread.goal.status = "stopped";
     thread.goal.updatedAt = new Date().toISOString();
@@ -631,15 +646,22 @@ function watchWorkflow(threadId) {
   let failures = 0;
   let firstFailureAt = 0;
   const tick = async () => {
-    let thread = readStore().threads.find(t => t.id === threadId);
+    let thread = lookup(threadId);
     const runId = thread?.workflow?.runId;
-    if (!runId) { workflowWatchers.delete(threadId); return; }
+    if (!runId || thread.liveRun?.attemptId || thread.liveRun?.status === "paused") { workflowWatchers.delete(threadId); return; }
     try {
       const fetched = await hermesRun(runId);
       // Re-read after the await so a user's delivery review / title edit made meanwhile is not overwritten by a stale copy.
-      thread = readStore().threads.find(t => t.id === threadId);
+      thread = lookup(threadId);
+      if (thread?.liveRun?.attemptId || thread?.liveRun?.status === "paused") { workflowWatchers.delete(threadId); return; }
       if (thread?.workflow?.runId !== runId) { workflowWatchers.delete(threadId); if (thread?.workflow?.runId) watchWorkflow(threadId); return; }
+      if (fetched?.id !== runId) throw Error("工作流回执编号不匹配");
       const done = applyRun(thread, fetched);
+      if (thread.workflow.conflictingReceipt) {
+        saveThread(thread);
+        workflowWatchers.delete(threadId);
+        return;
+      }
       failures = 0;
       firstFailureAt = 0;
       saveThread(thread);
@@ -657,9 +679,9 @@ function watchWorkflow(threadId) {
       if (!firstFailureAt) firstFailureAt = Date.now();
       if (Date.now() - firstFailureAt >= WORKFLOW_UNREACHABLE_TIMEOUT_MS) {
         workflowWatchers.delete(threadId);
-        const latest = readStore().threads.find(t => t.id === threadId);
-        if (latest?.workflow?.runId !== runId) return;
-        latest.liveRun = { ...(latest.liveRun || {}), status: "interrupted", error: `Hermes 不可达：${err.message}` };
+        const latest = lookup(threadId);
+        if (latest?.workflow?.runId !== runId || latest.liveRun?.attemptId || settled(latest.liveRun)) return;
+        latest.liveRun = { ...(latest.liveRun || {}), status: "unknown", error: `Hermes 不可达：${err.message}` };
         saveThread(latest); return;
       }
     }
@@ -671,40 +693,15 @@ function watchWorkflow(threadId) {
   });
   setTimeout(runTick, 1000);
 }
-function resetStaleSessionHandle(thread) {
-  const prov = thread?.liveRun?.provider || thread?.activeProvider;
-  if (prov && prov !== "agy") {
-    if (thread.nativeSessions?.[prov]) delete thread.nativeSessions[prov];
-    if (thread.providerThreads?.[prov]) delete thread.providerThreads[prov];
-  }
-}
-export function autoHealStaleUnknown(thread, { nowMs = Date.now(), maxAgeMs = 20_000 } = {}) {
-  if (!thread?.liveRun || thread.liveRun.status !== "unknown") return false;
-  if (jobs.has(thread.id)) return false;
-  const refTime = Date.parse(thread.liveRun.updatedAt || thread.liveRun.acceptedAt || thread.updatedAt || "");
-  const isStale = !thread.liveRun.turnId || !Number.isFinite(refTime) || (nowMs - refTime >= maxAgeMs);
-  if (!isStale) return false;
-  resetStaleSessionHandle(thread);
-  const nowIso = new Date(nowMs).toISOString();
-  thread.liveRun.status = "interrupted";
-  thread.liveRun.completedAt ||= nowIso;
-  thread.liveRun.error = thread.liveRun.error || "连接中断，已自动释放会话锁";
-  thread.updatedAt = nowIso;
-  return true;
-}
 function cleanupStaleLiveRunsOnBoot() {
   const store = readStore();
   let changed = false;
-  const nowIso = new Date().toISOString();
-  for (const t of store.threads) {
-    if (!t.liveRun || terminal(t.liveRun.status) || t.liveRun.status === "paused") continue;
-    if (t.workflow?.runId || t.liveRun.hermesRunId) continue;
-    if (!t.liveRun.turnId || t.liveRun.status === "unknown") {
-      if (t.liveRun.status === "unknown") resetStaleSessionHandle(t);
-      t.liveRun.status = "interrupted";
-      t.liveRun.completedAt ||= nowIso;
-      t.liveRun.error = t.liveRun.error || "服务已重启，旧执行状态已自动释放";
-      t.updatedAt = nowIso;
+  for (const thread of store.threads) {
+    const run = thread.liveRun;
+    if (!run || settled(run) || run.status === "paused" || run.hermesRunId) continue;
+    if (uncertain(run) || !run.turnId) {
+      run.status = "unknown";
+      recordState(thread);
       changed = true;
     }
   }
@@ -712,18 +709,38 @@ function cleanupStaleLiveRunsOnBoot() {
 }
 // WebUI restarts lose the in-memory job, not the executor turn. Observe the
 // original binding only. Never call turn/start to recover an existing task.
-function watchExistingTurn({id, liveRun: {threadId, turnId, clientRequestId}}) {
-  const interval = Math.max(50, Number(process.env.TURN_POLL_INTERVAL_MS) || 1000);
-  let misses = 0;
+const observers = new Map();
+function watchExistingTurn({id, liveRun: initial}) {
+  const key = initial.attemptId || JSON.stringify([initial.threadId,initial.turnId,initial.clientRequestId]);
+  if (observers.get(id) === key) return;
+  observers.set(id, key);
+  let misses = 0, attempt = 0;
   const tick = async () => {
-    const thread = readStore().threads.find(t => t.id === id);
+    if (observers.get(id) !== key) return;
+    const thread = lookup(id);
     const run = thread?.liveRun;
-    if (jobs.has(id) || !["starting", "running"].includes(run?.status) || run.turnId !== turnId ||
-        run.threadId !== threadId || run.clientRequestId !== clientRequestId ||
-        thread.workflow?.runId || run.hermesRunId) return;
+    if (!run || jobs.has(id) || settled(run) || run.status === "paused" ||
+        run.attemptId !== initial.attemptId || run.threadId !== initial.threadId ||
+        run.clientRequestId !== initial.clientRequestId || run.hermesRunId) {
+      observers.delete(id);
+      return;
+    }
     const ok = await refreshThread(thread);
     misses = ok ? 0 : misses + 1;
-    setTimeout(poll, misses ? nextWatchWorkflowDelayMs(misses) : interval).unref();
+    const latest = lookup(id);
+    if (observers.get(id) !== key) return;
+    if (!latest || settled(latest.liveRun)) { observers.delete(id); return; }
+    let delay = misses ? nextWatchWorkflowDelayMs(misses) : Math.max(50, Number(process.env.TURN_POLL_INTERVAL_MS) || 1000);
+    if (uncertain(latest.liveRun)) {
+      const age = Date.now() - Date.parse(latest.liveRun.unknownSince);
+      if (age >= 1800000 && !latest.liveRun.manualReview) {
+        latest.liveRun.manualReview = true;
+        saveThread(latest);
+      }
+      delay = nextCheck(age, attempt++);
+      if (delay === null) { observers.delete(id); return; }
+    }
+    setTimeout(poll, delay).unref();
   };
   const poll = () => tick().catch(error => {
     console.warn("[turn recovery]", id, error.message);
@@ -733,7 +750,7 @@ function watchExistingTurn({id, liveRun: {threadId, turnId, clientRequestId}}) {
 }
 function hasNativeBinding(thread) {
   const run = thread.liveRun;
-  return !thread.workflow?.runId && !run?.hermesRunId && !run?.deliveryCheck &&
+  return (!thread.workflow?.runId || run?.attemptId) && !run?.hermesRunId && !run?.deliveryCheck &&
     ["codex", "claude", "agy"].includes(run?.provider) &&
     [run.threadId, run.turnId].every(id => typeof id === "string" && id.trim());
 }
@@ -749,7 +766,7 @@ async function stoppedAtExecutor(thread) {
     const result = await rpc(provider === "codex" ? "thread/read" : "agent/thread/read",
       { executor, threadId, includeTurns: true }, 5000);
     const last = result?.thread?.turns?.at(-1);
-    return result?.thread?.id === threadId && last?.id === turnId && ["interrupted", "failed"].includes(last.status);
+    return result?.thread?.id === threadId && last?.id === turnId && settled(last) && ["interrupted", "failed"].includes(last.status);
   } catch {
     return false;
   }
@@ -778,9 +795,19 @@ function resumeWorkflows() {
       completeDelivery(t.id, check.id, pendingVerification(check, "服务重启时核验未结束，请人工核验"));
       continue;
     }
-    if (t.workflow?.runId && t.liveRun && !terminal(t.liveRun.status)) { watchWorkflow(t.id); continue; }
+    if (t.workflow?.detailPending) continue;
+    if (t.workflow?.runId && t.liveRun?.hermesRunId === t.workflow.runId && !settled(t.liveRun)) { watchWorkflow(t.id); continue; }
     const run = t.liveRun;
-    if (["starting", "running"].includes(run?.status) && hasNativeBinding(t)) watchExistingTurn(t);
+    if (run?.attemptId && settled(run) && !run.finalizedFor && run.clientRequestId) {
+      finalizeRun(t.id);
+      if (t.goal?.status === "running") advanceGoalIfNeeded(t.id);
+    }
+    if (t.dispatchPending && t.queuedTurns?.[0]?.protocol === 2 && settled(run)) {
+      if (run?.attemptId && run.finalizedFor) advanceGoalIfNeeded(t.id);
+      drainQueuedTurn(t.id);
+      continue;
+    }
+    if ((uncertain(run) && run.attemptId) || (["starting", "running"].includes(run?.status) && hasNativeBinding(t))) watchExistingTurn(t);
     if (needsCompletedDetails(t, nowMs)) repairs.push({ id:t.id, provider:run.provider, threadId:run.threadId, turnId:run.turnId,
       clientRequestId:run.clientRequestId, completedAt:run.completedAt });
     // Run reached a terminal state just before a restart but its delivery read-back never ran: finish it once
@@ -830,33 +857,44 @@ function numberQueue(thread) {
 
 function drainQueuedTurn(threadId) {
   if (jobs.has(threadId) || steering.has(threadId)) return;
-  const latest = readStore().threads.find(t => t.id === threadId);
-  if (!latest || !Array.isArray(latest.queuedTurns) || latest.queuedTurns.length === 0) return;
-  if (latest.liveRun?.deliveryCheck || (latest.liveRun && !terminal(latest.liveRun.status))) return;
-  if (latest.queuedTurns[0].steerUncertain) return;
-  const next = latest.queuedTurns.shift();
-  launchThreadTurn(latest, next);
+  const {store, thread:latest} = decisionSnapshot(threadId);
+  if (!latest?.queuedTurns?.length || blockReason(latest) || !settled(latest.liveRun)) return;
+  const head = latest.queuedTurns[0];
+  if (head.quotedTurn && !resolveQuotedTurn(latest, head.quotedTurn).ok) {
+    head.quoteInvalid = true;
+    recordState(latest);
+    writeStore(store,{type:"thread.updated",payload:{thread:latest}});
+    return;
+  }
+  return launchThreadTurn(latest, latest.queuedTurns.shift(), store);
 }
 function refreshThread(thread) {
  if (thread.liveRun?.status === "paused") return;
- if (autoHealStaleUnknown(thread)) {
-   saveThread(thread);
-   return;
- }
  const detailsOnly = needsCompletedDetails(thread);
  if (jobs.has(thread.id) || (!detailsOnly &&
-     (!["starting", "running"].includes(thread.liveRun?.status) || !hasNativeBinding(thread)))) return;
+     (!uncertain(thread.liveRun) && (!["starting", "running"].includes(thread.liveRun?.status) || !hasNativeBinding(thread))))) return;
  if (refreshing.has(thread.id)) return refreshing.get(thread.id);
  const expectedRun = structuredClone(thread.liveRun);
  const recovered = structuredClone(thread);
  const priorIds = new Set(thread.turns.map(turn => turn.id));
  const pending = recoverTurn(recovered).then(changed => {
    if (!changed || jobs.has(thread.id)) return;
-   const latest = readStore().threads.find(t => t.id === thread.id);
+   const latest = lookup(thread.id);
    const run = latest?.liveRun;
    if (!run || run.turnId !== expectedRun.turnId || run.threadId !== expectedRun.threadId
        || run.status !== expectedRun.status || run.clientRequestId !== expectedRun.clientRequestId) return;
-   if (run.provider !== expectedRun.provider || !hasNativeBinding(latest)) return;
+   if (run.provider !== expectedRun.provider || run.attemptId !== expectedRun.attemptId || run.hermesRunId) return;
+   if (!run.turnId && run.attemptId) run.turnId = recovered.liveRun.turnId;
+   if (run.attemptId && !run.turnId && recovered.liveRun.startRejected) {
+     Object.assign(run,recovered.liveRun);
+     delete run.threadId;
+     saveThread(latest);
+     finalizeRun(latest.id);
+     advanceGoalIfNeeded(latest.id);
+     drainQueuedTurn(latest.id);
+     return true;
+   }
+   if (!hasNativeBinding(latest)) return;
    if (detailsOnly) {
      // Never replay completion, delivery, notifications, goals or the queue.
      if (!needsCompletedDetails(latest) || run.completedAt !== expectedRun.completedAt ||
@@ -867,19 +905,22 @@ function refreshThread(thread) {
      saveThread(latest);
      return true;
    }
+   const cancelRecovered = run.stopRequestedAt && !run.cancelSentAt && recovered.liveRun.status === "running";
+   if (cancelRecovered) run.cancelSentAt = new Date().toISOString();
    // Don't rewrite the store or push the entire conversation for a clock tick.
-   if (run.status === "running" && recovered.liveRun.status === "running" &&
+   if (!cancelRecovered && run.status === "running" && recovered.liveRun.status === "running" &&
        !run.connectionError && run.error === recovered.liveRun.error &&
        run.waitingForSlot === recovered.liveRun.waitingForSlot &&
        isDeepStrictEqual(run.items, recovered.liveRun.items)) return true;
-   for (const key of ["items", "status", "waitingForSlot", "checkedAt", "lastProgressAt", "connectionError", "error", "completedAt"]) {
+   for (const key of ["items", "status", "outcomeUnknown", "waitingForSlot", "checkedAt", "lastProgressAt", "connectionError", "error", "completedAt"]) {
      if (Object.hasOwn(recovered.liveRun, key)) run[key] = recovered.liveRun[key];
    }
    const savedIds = new Set(latest.turns.map(turn => turn.id));
    latest.turns.push(...recovered.turns.filter(turn => !priorIds.has(turn.id) && !savedIds.has(turn.id)));
    latest.updatedAt = new Date().toISOString();
    saveThread(latest);
-   if (!terminal(run.status)) return true;
+   if (cancelRecovered) void cancelTurn(latest);
+   if (!settled(run) || (uncertain(expectedRun) && !expectedRun.attemptId)) return true;
    finalizeRun(latest.id);
    advanceGoalIfNeeded(latest.id);
    drainQueuedTurn(latest.id);
@@ -933,22 +974,39 @@ const handleGitTerminalRoute = createGitTerminalRouter({
 });
 
 let feishuSyncInFlight = null;
+let syncAgain = false;
+let detailTimer;
+function scheduleDetails() {
+  clearTimeout(detailTimer);
+  let due = Infinity;
+  for (const thread of readStore().threads) {
+    const pending = thread.workflow?.detailPending;
+    if (pending && !pending.exhausted) due = Math.min(due,pending.nextAt);
+  }
+  if (Number.isFinite(due)) detailTimer = setTimeout(() => {
+    syncFeishuWorkflows({scheduled:true}).catch(error => console.warn("[Feishu retry]",error.message));
+  }, Math.max(100,due-Date.now())).unref();
+}
 let feishuLastSyncAt = 0;
 const FEISHU_SYNC_COOLDOWN_MS = 30_000;
 async function syncFeishuWorkflows({ scheduled = false } = {}) {
-  if (feishuSyncInFlight) return feishuSyncInFlight;
+  if (feishuSyncInFlight) { syncAgain ||= scheduled; return feishuSyncInFlight; }
   if (!scheduled && Date.now() - feishuLastSyncAt < FEISHU_SYNC_COOLDOWN_MS) return;
   feishuLastSyncAt = Date.now();
   feishuSyncInFlight = (async () => {
     let list;
-    try { list = await hermesRuns(20); } catch { return; }
+    try { list = await hermesRuns(20); } catch { list = {}; }
     const runs = Array.isArray(list?.runs) ? list.runs : [];
     const feishuRuns = runs.filter((r) => r?.id && r.source === "feishu");
-    if (!feishuRuns.length) return;
+
     const initialStore = readStore();
     const byRunId = new Map();
     const ownsRun = (t, id) => t.workflow?.runId === id || t.liveRun?.hermesRunId === id || (Array.isArray(t.workflow?.runIds) && t.workflow.runIds.includes(id));
     for (const t of initialStore.threads) {
+      const w = t.workflow;
+      if (w?.detailPending && !feishuRuns.some(r => r.id === w.runId)) {
+        feishuRuns.push({id:w.runId,source:w.source,status:w.status,createdAt:w.createdAt,meta:{threadKey:w.threadKey}});
+      }
       if (t.workflow?.runId) byRunId.set(t.workflow.runId, t);
       if (t.liveRun?.hermesRunId) byRunId.set(t.liveRun.hermesRunId, t);
       for (const id of t.workflow?.runIds || []) byRunId.set(id, t);
@@ -959,20 +1017,28 @@ async function syncFeishuWorkflows({ scheduled = false } = {}) {
       const findThread = (store) => store.threads.find((t) => ownsRun(t, summary.id));
       const previous = byRunId.get(summary.id);
       // A run that was superseded by a later follow-up in the same conversation is history: never re-apply it.
-      if (previous && previous.workflow?.runId !== summary.id) continue;
+      if (previous && (previous.workflow?.runId !== summary.id || previous.liveRun?.attemptId || previous.workflow?.conflictingReceipt)) continue;
       const busy = ["planning", "running"].includes(summary.status);
-      if (previous && !busy && previous.workflow?.status === summary.status) continue;
+      const pending = previous?.workflow?.detailPending;
+      if (pending?.exhausted || pending?.nextAt > Date.now()) continue;
+      if (previous && !pending && !busy && previous.workflow?.status === summary.status &&
+          previous.liveRun?.status !== "starting") continue;
 
-      const fullRun = await hermesRun(summary.id).catch(() => null);
+      let fullRun = await hermesRun(summary.id).catch(() => null);
+      const topic = previous?.workflow?.threadKey || summary.meta?.threadKey;
+      if (fullRun?.id !== summary.id || !fullRun?.status ||
+          (fullRun.source && fullRun.source !== "feishu") ||
+          (topic && fullRun.meta?.threadKey && fullRun.meta.threadKey !== topic)) fullRun = null;
       // Requests can save turns while the orchestrator is responding.
       const store = readStore();
       let thread = findThread(store);
+      if ((previous && !thread) || thread?.liveRun?.attemptId || thread?.liveRun?.status === "paused" || (thread && thread.workflow?.runId !== summary.id)) continue;
       if (thread && thread.archived && ["planning", "running"].includes(summary.status)) {
         thread.archived = false;
         store.threads = [thread, ...store.threads.filter((t) => t !== thread)];
         writeStore(store);
       }
-      if (thread && thread.updatedAt !== previous?.updatedAt) {
+      if (thread && !pending && thread.updatedAt !== previous?.updatedAt) {
         if (["planning", "running"].includes(thread.workflow?.status)) watchWorkflow(thread.id);
         continue;
       }
@@ -983,7 +1049,7 @@ async function syncFeishuWorkflows({ scheduled = false } = {}) {
         const priorIds = new Set((fullRun?.topicHistory || []).map((h) => h?.runId).filter(Boolean));
         const host = store.threads.find((t) => t.workflow?.source === "feishu"
           && ((topicKey && t.workflow?.threadKey === topicKey) || [...priorIds].some((id) => ownsRun(t, id))));
-        if (host?.liveRun?.deliveryCheck) continue;
+        if ((host && !settled(host.liveRun)) || host?.liveRun?.deliveryCheck || host?.workflow?.detailPending || (host && topicKey && host.workflow.threadKey && host.workflow.threadKey !== topicKey)) continue;
         if (host && !["planning", "running"].includes(host.workflow?.status)) {
           const createdAt = summary.createdAt || new Date().toISOString();
           const task = String(summary.task || "").trim() || "(飞书任务)";
@@ -1015,11 +1081,27 @@ async function syncFeishuWorkflows({ scheduled = false } = {}) {
         };
         store.threads.unshift(thread);
       }
-      if (fullRun && applyRun(thread, fullRun)) finalizeWorkflowDelivery(thread);
-      if (fullRun || !previous) writeStore(store);
-      if (fullRun ? ["planning", "running"].includes(fullRun.status) : busy) watchWorkflow(thread.id);
+      if (!fullRun) {
+        const attempt = pending?.attempt || 0;
+        const delay = [1000,10000,60000,300000,600000][attempt];
+        thread.workflow.detailPending = {runId:summary.id,attempt:attempt+1,nextAt:Date.now()+(delay||0),exhausted:!delay};
+      } else {
+        delete thread.workflow.detailPending;
+        thread.workflow.detailAppliedFor = summary.id;
+        if (applyRun(thread,fullRun)) finalizeWorkflowDelivery(thread);
+      }
+      recordState(thread);
+      writeStore(store);
+      if (fullRun && busy && !settled(thread.liveRun)) watchWorkflow(thread.id);
     }
-  })().finally(() => { feishuSyncInFlight = null; });
+  })().finally(() => {
+    feishuSyncInFlight = null;
+    scheduleDetails();
+    if (syncAgain) {
+      syncAgain = false;
+      void syncFeishuWorkflows({scheduled:true}).catch(error => console.warn("[Feishu sync]",error.message));
+    }
+  });
   return feishuSyncInFlight;
 }
 
@@ -1032,7 +1114,6 @@ function refreshSummary(thread) {
   const run = thread.liveRun;
   const stable = !thread.workflow && !run?.deliveryCheck && !thread.queuedTurns?.length &&
     (!run || (terminal(run.status) && Array.isArray(run.items)));
-  refreshThread(thread);
   const summary = summarizeThread(thread);
   if (key && stable) summaries.set(key, summary);
   return summary;
@@ -1051,6 +1132,11 @@ function summarizeThread(thread) {
   const liveRun = thread.liveRun
     ? {
         status: thread.liveRun.status,
+        stopRequestedAt:thread.liveRun.stopRequestedAt, outcomeUnknown:thread.liveRun.outcomeUnknown,
+        unknownSince:thread.liveRun.unknownSince, manualReview:thread.liveRun.manualReview,
+        queuedAt:thread.liveRun.queuedAt, submittedAt:thread.liveRun.submittedAt,
+        attemptId:thread.liveRun.attemptId, startedAt:thread.liveRun.startedAt,
+        firstProgressAt:thread.liveRun.firstProgressAt, deliveryCheckedAt:thread.liveRun.deliveryCheckedAt,
         provider: thread.liveRun.provider,
         turnId: thread.liveRun.turnId,
         threadId: thread.liveRun.threadId,
@@ -1075,6 +1161,7 @@ function summarizeThread(thread) {
         task: thread.workflow.task,
         source: thread.workflow.source,
         status: thread.workflow.status,
+        detailPending: thread.workflow.detailPending,
         createdAt: thread.workflow.createdAt,
         updatedAt: thread.workflow.updatedAt,
         steps: Array.isArray(thread.workflow.steps)
@@ -1097,6 +1184,7 @@ function summarizeThread(thread) {
     : undefined;
   return {
     id: thread.id,
+    queueBlockReason: blockReason(thread),
     workspaceId: thread.workspaceId,
     ...(thread.compareGroupId ? {
       compareGroupId: thread.compareGroupId, compareRole: thread.compareRole,
@@ -1317,7 +1405,6 @@ export function createServer({workdaySource, guard}={}) {
         }
         const view = summaryView && readThreadView?.(summaries, refreshSummary);
         const store = view || readStore();
-        if (!view) for (const thread of store.threads) refreshThread(thread);
         let bootstrapThreads = store.threads;
         if (summaryView) {
           let activeThreadId = null;
@@ -1361,10 +1448,13 @@ export function createServer({workdaySource, guard}={}) {
             return view ? row : summarizeThread(row);
           });
         }
+        const partial = summaryView && searchParams.get("scope") === "active" ?
+          activeSnapshot(bootstrapThreads,searchParams.get("activeThreadId"),"",0) : null;
         return sendJson(res, 200, {
           providers: PROVIDERS,
           workspaces: store.workspaces,
           threads: bootstrapThreads,
+          ...partial,
           quotas: store.quotas,
           buildInfo: BUILD_INFO,
           wallpaper: store.wallpaper ?? null,
@@ -1576,6 +1666,11 @@ export function createServer({workdaySource, guard}={}) {
             || !Number.isSafeInteger(offset) || offset < 0)) {
           return sendJson(res, 400, { error: "limit must be 1–200 and offset must be a nonnegative integer" });
         }
+        if (summaryView && searchParams.get("scope") === "active") {
+          const rows = readThreadView?.(summaries,refreshSummary)?.threads || readStore().threads.map(refreshSummary);
+          const page = activeSnapshot(rows, searchParams.get("activeThreadId"), searchParams.get("cursor"),Number(limit || 30));
+          return page ? sendJson(res,200,page) : sendJson(res,409,{error:"归档列表已变化，请重新加载"});
+        }
         if (summaryView && readThreadView) {
           const { threads } = readThreadView(summaries, refreshSummary, limit === null ? 0 : offset, limit);
           return sendJson(res, 200, { threads });
@@ -1583,7 +1678,6 @@ export function createServer({workdaySource, guard}={}) {
         const store = readStore();
         const threads = limit === null ? store.threads : store.threads.slice(offset, offset + Number(limit));
         if (summaryView) return sendJson(res, 200, { threads: threads.map(refreshSummary) });
-        for (const thread of threads) refreshThread(thread);
         return sendJson(res, 200, { threads });
       }
 
@@ -1693,14 +1787,31 @@ export function createServer({workdaySource, guard}={}) {
         return sendJson(res, 201, thread);
       }
 
+      const previewMatch = pathname.match(/^\/api\/threads\/([^/]+)\/handoff-preview$/);
+      if (previewMatch && req.method === "GET") {
+        const thread = lookup(previewMatch[1]);
+        if (!thread) return sendJson(res,404,{error:"会话不存在"});
+        const provider = searchParams.get("provider");
+        const needed = provider !== thread.activeProvider || !thread.nativeSessions?.[provider];
+        return sendJson(res,200,{text:needed ? buildHandoffContext(thread) : "",limit:9000,quoteLimit:60000});
+      }
+      const windowMatch = pathname.match(/^\/api\/threads\/([^/]+)\/window$/);
+      if (windowMatch && req.method === "GET") {
+        const around = searchParams.get("around");
+        const limit = Number(searchParams.get("limit") ?? 30);
+        if (!around || !Number.isInteger(limit) || limit < 1 || limit > 100) return sendJson(res,400,{error:"原文范围无效"});
+        const thread = lookup(windowMatch[1]);
+        const index = thread?.turns?.findIndex(turn => turn.id === around) ?? -1;
+        if (index < 0) return sendJson(res,404,{error:"原文已不存在"});
+        const total = thread.turns.length;
+        const offset = Math.max(0,Math.min(total-limit,index-Math.floor(limit/2)));
+        return sendJson(res,200,{around,offset,total,thread:{...thread,turns:thread.turns.slice(offset,offset+limit).map(t => ({...t,sourceHash:crypto.createHash("sha256").update(String(t.content ?? "")).digest("hex")})),turnCount:total,hasMoreTurns:total>limit,turnsLoaded:true}});
+      }
       const readMatch=pathname.match(/^\/api\/threads\/([^/]+)$/);
       if(readMatch && req.method==='GET') {
-        const thread = readThread ? readThread(readMatch[1]) : readStore().threads.find(t => t.id === readMatch[1]);
+        const thread = lookup(readMatch[1]);
         if(!thread)return sendJson(res,404,{error:'会话不存在'});
-        if (thread.workflow?.runId && thread.liveRun?.status !== "paused" && (!thread.liveRun || !terminal(thread.liveRun.status))) {
-          watchWorkflow(thread.id);
-        }
-        refreshThread(thread);
+        thread.queueBlockReason = blockReason(thread);
         const tailParam = Number.parseInt(searchParams.get("tail") || "", 10);
         const allTurns = Array.isArray(thread.turns) ? thread.turns : [];
         let responseThread = thread;
@@ -1754,7 +1865,7 @@ export function createServer({workdaySource, guard}={}) {
         const idx = store.threads.findIndex((t) => t.id === threadId);
         if (idx < 0) return sendJson(res, 404, { error: "Thread not found" });
         const target = store.threads[idx];
-        const isRunning = target.liveRun && !["completed", "failed", "interrupted"].includes(target.liveRun.status);
+        const isRunning = !settled(target.liveRun) || target.liveRun?.deliveryCheck;
         if (isRunning) return sendJson(res, 409, { error: "任务正在执行中，无法删除该对话" });
         if (!force && target.turns && target.turns.length > 0) {
           return sendJson(res, 409, { error: "Only empty idle threads can be auto-released" });
@@ -1780,33 +1891,6 @@ export function createServer({workdaySource, guard}={}) {
         return sendJson(res, 200, { thread });
       }
 
-      const goalStopMatch = pathname.match(/^\/api\/threads\/([^/]+)\/goal\/stop$/);
-      if (goalStopMatch && req.method === "POST") {
-        const threadId = goalStopMatch[1];
-        const initial = readStore().threads.find((t) => t.id === threadId);
-        if (!initial) return sendJson(res, 404, { error: "Thread not found" });
-        const expectedRequestId = initial.liveRun?.clientRequestId;
-        const expectedTurnId = initial.liveRun?.turnId;
-        const cancelResult = initial.liveRun && !terminal(initial.liveRun.status) ? await cancelTurn(initial) : { attempted: false, ok: false };
-        const store = readStore();
-        const thread = store.threads.find((t) => t.id === threadId);
-        if (!thread) return sendJson(res, 404, { error: "Thread not found" });
-        if (thread.goal) {
-          thread.goal.status = "stopped";
-          thread.goal.updatedAt = new Date().toISOString();
-        }
-        if (thread.liveRun && !terminal(thread.liveRun.status)
-            && thread.liveRun.clientRequestId === expectedRequestId
-            && (expectedRequestId || thread.liveRun.turnId === expectedTurnId)) {
-          thread.liveRun.status = "interrupted";
-          thread.liveRun.completedAt = new Date().toISOString();
-          thread.liveRun.error = "已暂停目标自动推进";
-          stopSignals.get(thread.id)?.abort();
-        }
-        saveThread(thread);
-        return sendJson(res, 200, { thread, stopped: true, remoteCanceled: Boolean(cancelResult?.ok) });
-      }
-
       const goalMatch = pathname.match(/^\/api\/threads\/([^/]+)\/goal$/);
       if (goalMatch && req.method === "POST") {
         const threadId = goalMatch[1];
@@ -1818,7 +1902,7 @@ export function createServer({workdaySource, guard}={}) {
         const thread = store.threads.find((t) => t.id === threadId);
         if (!thread) return sendJson(res, 404, { error: "Thread not found" });
         // Never overwrite an in-flight ordinary run (its liveRun/session) with a new goal round.
-        if (thread.liveRun?.deliveryCheck || jobs.has(threadId) || (thread.liveRun && !terminal(thread.liveRun.status))) {
+        if (thread.queuedTurns?.length || thread.liveRun?.deliveryCheck || jobs.has(threadId) || !settled(thread.liveRun)) {
           return sendJson(res, 409, { error: "当前对话有任务在执行，请等待结束或先停止后再发起目标" });
         }
         const nextProvider = body.provider || thread.activeProvider || "agy";
@@ -1943,7 +2027,7 @@ export function createServer({workdaySource, guard}={}) {
         const thread = store.threads.find((t) => t.id === threadId);
         if (!thread) return sendJson(res, 404, { error: "Thread not found" });
         if (thread.liveRun?.deliveryCheck) return sendJson(res, 409, { error: "交付核验中，请稍后再撤回" });
-        if (thread.liveRun && !terminal(thread.liveRun.status)) {
+        if (!settled(thread.liveRun) || thread.queuedTurns?.length) {
           return sendJson(res, 409, { error: "当前任务正在运行，请先按 Esc 或点击停止后再撤回" });
         }
         const turns = Array.isArray(thread.turns) ? thread.turns : [];
@@ -1963,7 +2047,7 @@ export function createServer({workdaySource, guard}={}) {
       const queueSteerMatch = pathname.match(/^\/api\/threads\/([^/]+)\/queue\/([^/]+)\/steer$/);
       if (queueSteerMatch && req.method === "POST") {
         const [, threadId, queueId] = queueSteerMatch;
-        const initial = readStore().threads.find(t => t.id === threadId);
+        const initial = lookup(threadId);
         if (!initial) return sendJson(res, 404, { error: "会话不存在" });
         const item = initial.queuedTurns?.find(q => q.id === queueId);
         if (!item) {
@@ -1980,10 +2064,15 @@ export function createServer({workdaySource, guard}={}) {
         if (target && target !== run?.turnId) return sendJson(res, 409, { error: "当前任务已切换" });
         steering.set(threadId, queueId);
         try {
+          if (run?.stopRequestedAt || uncertain(run) || run?.status === "paused") {
+            return sendJson(res,409,{error:"正在等待原任务确认，暂不能引导"});
+          }
           const canSteer = (run?.provider || initial.activeProvider) === "codex" && run?.status === "running" && run.threadId && run.turnId;
           let prioritized = !canSteer;
           let receipt;
           if (canSteer) {
+            const quote = resolveQuotedTurn(initial,item.quotedTurn);
+            if (!quote.ok) return sendJson(res,quote.status,{error:quote.error});
             const prompt = buildQuotePrompt(initial, item.quotedTurn) + item.content + buildAttachmentPromptSuffix(item.attachments);
             // Persist a hold before dispatch. A lost acknowledgement must never auto-run as a second turn.
             item.steerUncertain = true;
@@ -2003,7 +2092,7 @@ export function createServer({workdaySource, guard}={}) {
               prioritized = true;
             }
           }
-          const thread = readStore().threads.find(t => t.id === threadId);
+          const thread = lookup(threadId);
           const idx = thread?.queuedTurns?.findIndex(q => q.id === queueId) ?? -1;
           if (idx < 0) return sendJson(res, 404, { error: "排队任务已变更" });
           const [current] = thread.queuedTurns.splice(idx, 1);
@@ -2045,7 +2134,7 @@ export function createServer({workdaySource, guard}={}) {
       const queueMatch = pathname.match(/^\/api\/threads\/([^/]+)\/queue\/([^/]+)(?:\/(restore|edit))?$/);
       if (queueMatch && req.method === (queueMatch[3] ? "POST" : "DELETE")) {
         const [, threadId, queueId, action = "delete"] = queueMatch;
-        const thread = readStore().threads.find(t => t.id === threadId);
+        const thread = lookup(threadId);
         if (!thread) return sendJson(res, 404, { error: "Thread not found" });
         if (steering.has(threadId)) return sendJson(res, 409, { error: "正在引导，请稍后再试" });
         const restore = action === "restore";
@@ -2068,10 +2157,10 @@ export function createServer({workdaySource, guard}={}) {
         source.splice(idx, 1);
         thread.updatedAt = new Date().toISOString();
         saveThread(thread);
-        if (item.steerUncertain && !restore) setImmediate(() => drainQueuedTurn(threadId));
+        if (!restore) setImmediate(() => drainQueuedTurn(threadId));
         if (restore) {
           drainQueuedTurn(threadId);
-          return sendJson(res, 200, { thread: readStore().threads.find(t => t.id === threadId), restored: true });
+          return sendJson(res, 200, { thread: lookup(threadId), restored: true });
         }
         return sendJson(res, 200, { thread, removed: true, ...(action === "edit" ? { item } : {}) });
       }
@@ -2082,6 +2171,7 @@ export function createServer({workdaySource, guard}={}) {
         // Finish the asynchronous read before comparing and writing the latest run.
         const expected = (await readJsonBody(req))?.expectedRun;
         let {store, thread} = decisionSnapshot(threadId);
+        if (uncertain(thread?.liveRun)) return sendJson(res,409,{error:"原任务未决"});
         if (thread?.liveRun?.turnId && !thread.workflow && expected && expected === recoveryKey(thread)) {
           if (!await stoppedAtExecutor(thread)) {
             return sendJson(res, 409, { error: "无法确认原任务已停止，请先核对执行结果" });
@@ -2106,58 +2196,100 @@ export function createServer({workdaySource, guard}={}) {
         return sendJson(res, 200, { thread, unlocked: true });
       }
 
-      const stopMatch = pathname.match(/^\/api\/threads\/([^/]+)\/stop$/);
+      const checkMatch = pathname.match(/^\/api\/threads\/([^/]+)\/recover$/);
+      if (checkMatch && req.method === "POST") {
+        const id = checkMatch[1];
+        const body = await readJsonBody(req);
+        const {store,thread} = decisionSnapshot(id);
+        if (!thread) return sendJson(res,404,{error:"对话不存在"});
+        const run = thread.liveRun;
+        if (body.check === true) {
+          if (thread.workflow?.detailPending) {
+            thread.workflow.detailPending = {attempt:0,nextAt:0};
+            saveThread(thread);
+            await syncFeishuWorkflows({scheduled:true});
+          } else if (run?.hermesRunId && thread.workflow?.runId && !settled(run) && run?.status !== "paused") watchWorkflow(id);
+          else if (!settled(run)) await refreshThread(thread);
+          return sendJson(res,200,{thread:lookup(id)});
+        }
+        if (jobs.has(id) || steering.has(id) || refreshing.has(id) || run?.deliveryCheck || (thread.workflow && !run?.attemptId) ||
+            thread.goal?.status === "running") return sendJson(res,409,{error:"仍在执行或核对中"});
+        const expectedQueue = thread.queuedTurns?.map(q => q.id) || [];
+        if (body.workspaceId !== thread.workspaceId || !isDeepStrictEqual(body.queueIds,expectedQueue) ||
+            body.attemptId !== run?.attemptId || body.worktreePath !== (thread.worktreePath || "")) {
+          return sendJson(res,409,{error:"任务范围或等待队列已变化，请重新核对"});
+        }
+        if (body.resumeQueueId && body.resumeQueueId === thread.queuedTurns?.[0]?.id && settled(run)) {
+          for (const item of thread.queuedTurns) item.protocol = 2;
+        } else if (body.acceptRisk === true && uncertain(run) && body.releaseTurnId &&
+            body.releaseTurnId === (run.turnId || run.clientRequestId) && body.clientRequestId === run.clientRequestId &&
+            body.acceptedAt === run.acceptedAt) {
+          thread.releasedAttempts ||= [];
+          thread.releasedAttempts.push({...run,items:undefined,releasedAt:new Date().toISOString(),workspaceId:thread.workspaceId});
+          thread.liveRun = null;
+        } else return sendJson(res,409,{error:"任务已变化，请重新核对"});
+        recordState(thread);
+        writeStore(store,{type:"thread.updated",payload:{thread}});
+        drainQueuedTurn(id);
+        return sendJson(res,200,{thread:lookup(id)});
+      }
+
+      const stopMatch = pathname.match(/^\/api\/threads\/([^/]+)\/(goal\/)?stop$/);
       if (stopMatch && req.method === "POST") {
-        const threadId = stopMatch[1];
-        const initial = readStore().threads.find((t) => t.id === threadId);
-        if (!initial) return sendJson(res, 404, { error: "Thread not found" });
-        const hermesRunId = initial.workflow?.runId || initial.liveRun?.hermesRunId;
-        if (hermesRunId && initial.liveRun && !terminal(initial.liveRun.status)) {
-          let cancelledRun = null;
-          let remoteCanceled = false;
-          try {
-            cancelledRun = await hermesCancel(hermesRunId, "用户手动停止");
-            remoteCanceled = true;
-          } catch (err) {
-            console.warn(`[webui] hermesCancel(${hermesRunId}) failed: ${err.message}`);
-          }
-          const store = readStore();
-          const thread = store.threads.find((t) => t.id === threadId);
-          if (!thread) return sendJson(res, 404, { error: "Thread not found" });
-          if (cancelledRun && typeof cancelledRun === "object") {
-            applyRun(thread, cancelledRun);
+        const id = stopMatch[1];
+        const expected = await readJsonBody(req);
+        const initial = lookup(id);
+        if (!initial) return sendJson(res,404,{error:"对话不存在"});
+        const run = initial.liveRun;
+        if (["attemptId","clientRequestId","turnId","acceptedAt"].some(k => expected?.[k] && expected[k] !== run?.[k]) ||
+            (expected?.goalId && expected.goalId !== initial.goal?.id)) {
+          return sendJson(res,409,{error:"当前任务已切换，未发送停止指令"});
+        }
+        const now = new Date().toISOString();
+        if (initial.goal && (stopMatch[2] || initial.goal.status === "running")) {
+          initial.goal.status = "stopped";
+          initial.goal.updatedAt = now;
+        }
+        const sendCancel = !settled(run) && !run.stopRequestedAt && run.status !== "paused";
+        if (sendCancel) {
+          run.stopRequestedAt = now;
+          if (run.turnId || run.hermesRunId) run.cancelSentAt = now;
+        }
+        saveThread(initial);
+        let accepted = false, failure, response;
+        if (sendCancel) {
+          if (run.hermesRunId) {
+            try {
+              response = await hermesCancel(run.hermesRunId,"用户手动停止");
+              accepted = true;
+            } catch (err) { failure = err.message; }
           } else {
-            const now = new Date().toISOString();
-            if (thread.workflow) thread.workflow.status = "interrupted";
-            if (thread.liveRun && !terminal(thread.liveRun.status)) {
-              thread.liveRun.status = "interrupted";
-              thread.liveRun.completedAt = now;
-              thread.liveRun.error = "已手动停止";
-            }
-            thread.updatedAt = now;
+            const result = await cancelTurn(initial);
+            accepted = result.ok;
+            failure = result.error;
           }
-          workflowWatchers.delete(thread.id);
-          saveThread(thread);
-          return sendJson(res, 200, { thread, stopped: true, remoteCanceled });
         }
-        const expectedRequestId = initial.liveRun?.clientRequestId;
-        const expectedTurnId = initial.liveRun?.turnId;
-        const cancelResult = initial.liveRun && !terminal(initial.liveRun.status) ? await cancelTurn(initial) : { attempted: false, ok: false };
-        const store = readStore();
-        const thread = store.threads.find((t) => t.id === threadId);
-        if (!thread) return sendJson(res, 404, { error: "Thread not found" });
-        if (thread.liveRun && !terminal(thread.liveRun.status)
-            && thread.liveRun.clientRequestId === expectedRequestId
-            && (expectedRequestId || thread.liveRun.turnId === expectedTurnId)) {
-          thread.liveRun.status = "interrupted";
-          thread.liveRun.completedAt = new Date().toISOString();
-          thread.liveRun.waitingForSlot = false;
-          thread.liveRun.error = "已手动停止";
-          thread.updatedAt = thread.liveRun.completedAt;
-          stopSignals.get(thread.id)?.abort();
+        const thread = lookup(id);
+        if (!thread) return sendJson(res,404,{error:"对话不存在"});
+        const current = thread.liveRun;
+        const same = current && run && current.clientRequestId === run.clientRequestId &&
+          current.attemptId === run.attemptId && current.hermesRunId === run.hermesRunId &&
+          (!run.turnId || current.turnId === run.turnId);
+        if (same && !settled(current)) {
+          if (failure) current.cancelError = failure;
+          if (response?.id && response.id === current.hermesRunId && response.status) {
+            if (applyRun(thread,response)) finalizeWorkflowDelivery(thread);
+          }
           saveThread(thread);
+          if (current.hermesRunId) watchWorkflow(id);
+          else if (!jobs.has(id)) watchExistingTurn(thread);
         }
-        return sendJson(res, 200, { thread, stopped: true, remoteCanceled: Boolean(cancelResult?.ok) });
+        const pending = !!run && (!same || !settled(thread.liveRun));
+        const stopped = !!same && !pending && thread.liveRun.status === "interrupted";
+        const modern = searchParams.get("protocol") === "2";
+        return sendJson(res,pending ? (modern ? 202 : 409) : stopped || modern ? 200 : 409,
+          {thread,stopped,pending,cancelAccepted:accepted,remoteCanceled:stopped,
+           ...(pending ? {error:"停止尚未确认，后续消息等待中"} : {})});
       }
 
       const turnMatch = pathname.match(/^\/api\/threads\/([^/]+)\/turns$/);
@@ -2218,7 +2350,7 @@ export function createServer({workdaySource, guard}={}) {
           return sendJson(res, 400, { error: "所选模型已不在当前目录，请重新选择模型" });
         }
         // Re-read thread after any async provider catalog load so we never overwrite concurrent liveRun/queuedTurns updates.
-        const freshThread = readStore().threads.find((t) => t.id === threadId);
+        const freshThread = lookup(threadId);
         if (!freshThread) {
           return sendJson(res, 404, { error: "Thread not found" });
         }
@@ -2226,12 +2358,6 @@ export function createServer({workdaySource, guard}={}) {
         if (freshThread.compareGroupId && (!freshThread.compareCwdVerifiedAt || nextProvider !== freshThread.compareRole
             || !freshThread.nativeSessions?.[nextProvider])) {
           return sendJson(res, 409, { error: "对比目标未核实或执行器已变更，请新建对比" });
-        }
-        let isBusy = Boolean(freshThread.liveRun?.deliveryCheck || freshThread.liveRun && !['completed','failed','interrupted'].includes(freshThread.liveRun.status));
-        if (isBusy && freshThread.liveRun.status === 'unknown' && !jobs.has(freshThread.id)) {
-          resetStaleSessionHandle(freshThread);
-          freshThread.liveRun = null;
-          isBusy = false;
         }
         const serviceTier = body.serviceTier ?? null;
         if (!validServiceTier(providerMeta, nextModel, serviceTier)) {
@@ -2244,27 +2370,20 @@ export function createServer({workdaySource, guard}={}) {
         const quoteResult = resolveQuotedTurn(freshThread, body.quotedTurn);
         if (!quoteResult.ok) return sendJson(res, quoteResult.status, { error: quoteResult.error });
         const quotedTurn = quoteResult.quotedTurn;
-        if (isBusy) {
-          freshThread.queuedTurns ||= [];
-          const qItem = {
-            id: `q-${crypto.randomBytes(4).toString("hex")}`,
-            clientRequestId: requestId,
-            content,
-            provider: nextProvider,
-            model: nextModel,
-            effort: nextEffort,
-            serviceTier,
-            attachments,
-            ...(quotedTurn ? { quotedTurn } : {}),
-            queuedAt: new Date().toISOString(),
-          };
-          freshThread.queuedTurns.push(qItem);
-          saveThread(freshThread);
-          drainQueuedTurn(freshThread.id);
-          return sendJson(res, 202, { thread: freshThread, queued: true, queueLength: freshThread.queuedTurns.length, accepted: true });
-        }
-        const userTurn = launchThreadTurn(freshThread, { content, provider: nextProvider, model: nextModel, effort: nextEffort, serviceTier, clientRequestId: requestId, attachments, quotedTurn });
-        sendJson(res, 202, { thread: freshThread, userTurn, accepted: true });
+        const {store: queueStore, thread: current} = decisionSnapshot(threadId);
+        if (!current) return sendJson(res,404,{error:"会话不存在"});
+        if (handleReplay(current)) return;
+        current.queuedTurns ||= [];
+        current.queuedTurns.push({ id:"q-"+crypto.randomUUID(),protocol:2,clientRequestId:requestId,
+          content,provider:nextProvider,model:nextModel,effort:nextEffort,serviceTier,attachments,
+          ...(quotedTurn ? {quotedTurn} : {}),queuedAt:new Date().toISOString() });
+        numberQueue(current);
+        recordState(current);
+        writeStore(queueStore,{type:"thread.updated",payload:{thread:current}});
+        drainQueuedTurn(threadId);
+        const saved = lookup(threadId);
+        const userTurn = saved.turns.find(t => t.clientRequestId === requestId && t.role === "user");
+        sendJson(res,202,{thread:saved,accepted:true,...(userTurn ? {userTurn} : {queued:true,queueLength:saved.queuedTurns.length})});
         return;
 
       }
@@ -2548,7 +2667,7 @@ export function startServer(guard) {
         if (!run) return;
         // Re-read after the await: apply only to the same thread still owning this run (no stale copy, no resurrection).
         const latest = readStore().threads.find((t) => t.id === targetId && t.workflow?.runId === runId);
-        if (!latest) return;
+        if (!latest || latest.liveRun?.attemptId || latest.liveRun?.status === "paused" || run.id !== runId) return;
         const done = applyRun(latest, run);
         if (done) finalizeWorkflowDelivery(latest);
         saveThread(latest);
