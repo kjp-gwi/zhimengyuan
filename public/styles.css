@@ -1917,3 +1917,18 @@ a.garden-btn { display: inline-flex; align-items: center; text-decoration: none;
   from { opacity: 0; transform: translateY(8px); }
   to { opacity: 1; transform: none; }
 }
+
+dialog.claude-pool { width:min(420px,92vw); max-height:88dvh; padding:20px; border:1px solid var(--border-strong); border-radius:18px; color:var(--text); background:var(--bg-elev); }
+.claude-pool::backdrop {background:rgb(0 0 0 / .48)}
+.claude-pool :is(header,footer) { display:flex; align-items:center; justify-content:space-between; gap:10px }
+.claude-pool :is(button,select,input) { color:inherit; background:var(--bg-card); border:1px solid var(--border-strong); border-radius:9px; min-height:40px; padding:6px 10px; font-size:16px }
+.claude-pool button:disabled {opacity:.55}
+.claude-pool button[type=submit] {background:var(--accent); color:#071420}
+.claude-pool :is(p,small) {display:block; color:var(--text-muted); line-height:1.6; margin:10px 0; font-size:13px}
+.claude-pool label {margin-right:10px}
+.claude-pool article {margin-top:12px; padding:12px; border:1px solid var(--border); border-radius:12px}
+.claude-pool article strong {display:block; margin-bottom:8px}
+.claude-pool input {width:76px}
+.claude-pool footer {margin-top:18px}
+#claude-pool-btn:not([hidden]) {color:var(--claude);width:auto;white-space:nowrap;font-size:12px;padding:0 5px}
+#claude-pool-btn[hidden] {display:none}

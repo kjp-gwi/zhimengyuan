@@ -94,6 +94,7 @@ import { copyText as copyTextToClipboard } from "./js/clipboard.js";
 import { initPowerInteractions } from "./js/shortcuts.js";
 
 const openImageLightbox = (src, alt = "") => openImageLightboxView(src, alt, haptic);
+import {openClaudePool} from './js/claude-pool.js';
 const openReleaseModal = () => openReleaseModalView({ api, state, setDrawerOpen, showToast });
 
 const state = {
@@ -4043,7 +4044,7 @@ function bindEvents() {
     setArchivedSectionOpen(state.quotaCollapsed);
   };
   $("quota-card-header")?.addEventListener("click", (e) => {
-    if (e.target.closest("#quota-refresh-btn")) return;
+    if (e.target.closest("#quota-refresh-btn,#claude-pool-btn")) return;
     toggleQuota();
   });
 
@@ -4166,6 +4167,7 @@ function bindEvents() {
       }
     });
   }
+  $("claude-pool-btn")?.addEventListener("click", () => openClaudePool(state.activeThreadId));
   $("quota-refresh-btn").addEventListener("click", () => void refreshQuotas());
 
   $("provider-select").addEventListener("change", (e) => switchProvider(e.target.value));
@@ -4330,6 +4332,7 @@ function applyBootstrapData(data, { preserveActive = false } = {}) {
   }
   state.quotas = data.quotas;
   state.buildInfo = data.buildInfo || null;
+  if ($("claude-pool-btn")) $("claude-pool-btn").hidden=!state.buildInfo?.claudePool;
   if (data.wallpaperCatalogVersion) {
     window.__maWallpaperCatalogVer = `2.8.96:${data.wallpaperCatalogVersion}`;
   }
@@ -4702,6 +4705,19 @@ async function init() {
       previousHeight = height;
     }).observe(chatEl);
     bindReaderPosition(chatEl);
+    // A long card can replace its estimated height after the initial scroll.
+    // Follow the tail only until the reader scrolls or switches conversations.
+    let tailFrame = null;
+    chatEl.addEventListener("contentvisibilityautostatechange", event => {
+      if (event.skipped || userScrolledChat || tailFrame !== null || !event.target.matches(".msg-card")) return;
+      const id = state.activeThreadId;
+      tailFrame = requestAnimationFrame(() => {
+        tailFrame = null;
+        if (id && id === state.activeThreadId && !userScrolledChat && !isChatAtBottom(chatEl)) {
+          scrollChatToBottom(true);
+        }
+      });
+    }, true);
     let touchStartY = null;
     chatEl.addEventListener("wheel", markUserScroll, { passive: true });
     chatEl.addEventListener("touchstart", (event) => {
@@ -4731,7 +4747,7 @@ async function init() {
   let cached = readBootstrapCache();
   // Only 30 summaries are cached. Never let a partial snapshot override an explicit link.
   const requested = requestedThreadId();
-  if (isMobileViewport() && requested && !cached?.threads.some(t => t.id === requested)) {
+  if (requested && !cached?.threads.some(t => t.id === requested)) {
     cached = null;
   }
   const statusEl = $("run-status");
