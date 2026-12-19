@@ -955,7 +955,7 @@ test("steering a queued turn twice sends one RPC and returns its saved receipt",
   await send(id, "current", "active");
   const active = await waitFor(() => storedThread(id), t => t.liveRun?.status === "running");
   const add = async text => {
-    const q = (await send(id, text, text)).data.thread.queuedTurns.at(-1);
+    const q = (await request(id + "/turns", "POST", {clientRequestId:text,content:text,autoAssist:true})).data.thread.queuedTurns.at(-1);
     return id + "/queue/" + q.id + "/steer";
   };
   try {
@@ -967,6 +967,9 @@ test("steering a queued turn twice sends one RPC and returns its saved receipt",
     assert.equal((await request(url, "POST")).data.steered, true);
     assert.equal(steerCalls.filter(c => c.threadId === "session-guide").length, 1);
     assert.equal((await storedThread(id)).turns.filter(t => t.steered).length, 1);
+    const replay = await request(id + "/turns", "POST", {clientRequestId:"guide",content:"guide",autoAssist:true});
+    assert.equal(replay.data.replayed, true);
+    assert.equal((await send(id,"guide","guide")).status,409);
     const rejected = await add("rejected");
     const reply = await request(rejected, "POST");
     assert.equal(reply.data.prioritized, true);
