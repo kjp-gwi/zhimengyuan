@@ -122,8 +122,6 @@ const state = {
   composerControlsOpen: false,
   composerMode: "normal",
   autoAssist: readBoolPref("zmy-auto-assist", false),
-  workflowPreview: null,
-  workflowDebounce: null,
 };
 
 /* ── v2.23 交付结果 / 工作复盘 / 三方复核 ── */
@@ -3312,8 +3310,6 @@ function setComposerMode(mode) {
   const goalBtn = $("mode-goal-btn");
   const goalConfig = $("goal-config-row");
   const controlsPanel = $("composer-controls-panel");
-  const preview = $("workflow-preview");
-  const input = $("composer-input");
   if (normalBtn) normalBtn.classList.toggle("active", mode === "normal");
   if (workflowBtn) workflowBtn.classList.toggle("active", mode === "workflow");
   if (goalBtn) goalBtn.classList.toggle("active", mode === "goal");
@@ -3321,11 +3317,8 @@ function setComposerMode(mode) {
   if (mode === "workflow") {
     setComposerControlsOpen(false);
     if (controlsPanel) controlsPanel.style.display = "none";
-    analyzeWorkflowPreview(input.value);
   } else {
     if (controlsPanel) controlsPanel.style.display = "";
-    if (preview) preview.classList.add("hidden");
-    state.workflowPreview = null;
   }
   autoResizeComposer();
 }
@@ -3416,28 +3409,6 @@ async function sendGoal() {
     watchThread();
   }
 }
-async function analyzeWorkflowPreview(text) {
-  const preview = $("workflow-preview");
-  if (!preview) return;
-  const trimmed = text.trim();
-  if (!trimmed || state.quotedTurn || hasReview(trimmed) || state.composerMode !== "workflow") { preview.classList.add("hidden"); state.workflowPreview = null; return; }
-  try {
-    const res = await api("/api/workflows/analyze", { method: "POST", body: JSON.stringify({ task: trimmed }) });
-    if (state.composerMode !== "workflow") return;
-    const steps = Array.isArray(res.steps) ? res.steps : [];
-    state.workflowPreview = steps;
-    preview.classList.remove("hidden");
-    preview.innerHTML = `<div class="wf-preview-title">\u{1F4CB} Hermes 分配方案（${steps.length} 步 · ${escHtml(res.planner || "rules")}）</div>` +
-      steps.map(s => {
-        const safeProv = String(s.providerId || "").replace(/[^a-z0-9_-]/gi, "");
-        return `<div class="wf-step-row"><span class="wf-step-num">${escHtml(s.order)}</span><span class="wf-step-label">${escHtml(s.label)}</span><span class="wf-step-arrow">→</span><span class="provider-dot ${safeProv}"></span><span class="wf-step-provider">${escHtml(s.providerName)}</span><span class="wf-step-model">${escHtml(s.modelId)}</span></div>`;
-      }).join("");
-  } catch { /* ignore preview errors */ }
-}
-function debounceWorkflowPreview(text) {
-  clearTimeout(state.workflowDebounce);
-  state.workflowDebounce = setTimeout(() => analyzeWorkflowPreview(text), 400);
-}
 async function sendWorkflow() {
   const input = $("composer-input");
   const content = input.value.trim();
@@ -3448,15 +3419,13 @@ async function sendWorkflow() {
   const ws = activeWorkspace();
   try {
     if (hasReview(content)) return showToast("批注和引用仅能发到原对话");
-    const res = await api("/api/workflows", { method: "POST", body: JSON.stringify({ task: content, steps: state.workflowPreview || undefined, workspaceId: ws?.id }) });
+    const res = await api("/api/workflows", { method: "POST", body: JSON.stringify({ task: content, workspaceId: ws?.id }) });
     state.threads.unshift(res.thread);
     activateThread(res.thread.id);
     state.selectedProvider = res.thread.activeProvider;
     state.selectedModel = res.thread.activeModel;
     state.selectedServiceTier = null;
     input.value = "";
-    state.workflowPreview = null;
-    $("workflow-preview")?.classList.add("hidden");
     autoResizeComposer(); renderThreads(); renderProviderControls(); renderMessages();
     showToast(`Hermes 已接管任务，正在规划并执行…`);watchThread();
   } catch (err) { showToast(`工作流创建失败: ${err.message}`); }
@@ -4256,7 +4225,6 @@ function bindEvents() {
   composerInput.addEventListener("input", () => {
     saveCurrentDraft();
     autoResizeComposer();
-    if (state.composerMode === "workflow") debounceWorkflowPreview(composerInput.value);
   });
   composerInput.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey) {
@@ -5373,7 +5341,7 @@ function hideSuggestBanner() {
         if (mode === "normal" && state.autoAssist) return;
         const res = await api("/api/workflows/suggest", {
           method: "POST",
-          body: JSON.stringify({ task: text, localOnly: mode === "normal" }),
+          body: JSON.stringify({ task: text, localOnly: true }),
         });
         if ((mode === "normal" && state.autoAssist) || !res?.suggest || reqSeq !== suggestSeq || key !== currentDraftKey() ||
             state.composerMode !== mode || ev.target.value.trim() !== text) return;
