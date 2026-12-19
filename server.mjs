@@ -1,3 +1,4 @@
+import { shouldAssist, prepareAssistance, observeAssistant, applyObservation } from "./lib/normal-assist.mjs";
 import { activeSnapshot } from "./lib/active-snapshot.mjs";
 import { uncertain, settled, blockReason, recordState, nextCheck } from "./lib/execution-state.mjs";
 import { recoveryKey } from "./public/js/recovery.js";
@@ -405,6 +406,7 @@ function launchThreadTurn(thread, item, claimStore) {
     id: `turn-${crypto.randomBytes(4).toString("hex")}`,
     role: "user",
     clientRequestId: requestId,
+    ...(item.autoAssist ? { autoAssist: true } : {}),
     ...(item.id ? { queueId: item.id } : {}),
     provider: nextProvider,
     model: nextModel,
@@ -466,6 +468,7 @@ function launchThreadTurn(thread, item, claimStore) {
   const stopController = new AbortController();
 
   thread.liveRun = { status: 'starting', provider: nextProvider, clientRequestId: requestId, acceptedAt: now, queuedAt:item.queuedAt, attemptId:crypto.randomUUID(), items: [] };
+  if (shouldAssist(thread, item)) thread.liveRun.stages = [];
   if (claimStore) {
     recordState(thread);
     writeStore(claimStore, { type:"thread.updated", payload:{thread} });
@@ -485,7 +488,17 @@ function launchThreadTurn(thread, item, claimStore) {
       const effectivePrompt = thread.worktreePath && !prompt.includes(thread.worktreePath)
         ? `[Worktree 目录: ${thread.worktreePath}${thread.worktreeBranch ? ` · 分支 ${thread.worktreeBranch}` : ""}，请仅在此目录内读写文件与执行命令]\n\n${prompt}`
         : prompt;
-      await executeTurn(thread, effectivePrompt, nextProvider, nextModel, nextEffort, persist, { signal: stopController.signal });
+      let drafts = "";
+      if (thread.liveRun.stages) {
+        const catalog = await loadProvidersBounded();
+        drafts = await prepareAssistance(thread, rawContent, catalog, persist, stopController.signal);
+        if (thread.liveRun.status !== "starting") {
+          persist();
+          return;
+        }
+        persist();
+      }
+      await executeTurn(thread, drafts + effectivePrompt, nextProvider, nextModel, nextEffort, persist, { signal: stopController.signal });
     } catch (error) {
       const failMsg = String(error?.message || error || '');
       const run = thread.liveRun;
@@ -703,6 +716,16 @@ function cleanupStaleLiveRunsOnBoot() {
   for (const thread of store.threads) {
     const run = thread.liveRun;
     if (!run || settled(run) || run.status === "paused" || run.hermesRunId) continue;
+    // The child receipt is persisted before submitting any stage. No binding
+    // during catalogue lookup or between stages means nothing is in flight.
+    if (run.stages && !run.assistantRun && !run.submittedAt && !run.turnId && !uncertain(run)) {
+      run.status = run.stopRequestedAt ? "interrupted" : "failed";
+      run.error = "后台分工已结束，主任务未提交，请核对后重试";
+      run.completedAt = new Date().toISOString();
+      recordState(thread);
+      changed = true;
+      continue;
+    }
     if (uncertain(run) || !run.turnId) {
       run.status = "unknown";
       recordState(thread);
@@ -881,13 +904,26 @@ function refreshThread(thread) {
  const expectedRun = structuredClone(thread.liveRun);
  const recovered = structuredClone(thread);
  const priorIds = new Set(thread.turns.map(turn => turn.id));
- const pending = recoverTurn(recovered).then(changed => {
+ const observing = expectedRun.assistantRun;
+ const pending = (observing ? observeAssistant(recovered.liveRun) : recoverTurn(recovered)).then(changed => {
    if (!changed || jobs.has(thread.id)) return;
    const latest = lookup(thread.id);
    const run = latest?.liveRun;
    if (!run || run.turnId !== expectedRun.turnId || run.threadId !== expectedRun.threadId
        || run.status !== expectedRun.status || run.clientRequestId !== expectedRun.clientRequestId) return;
    if (run.provider !== expectedRun.provider || run.attemptId !== expectedRun.attemptId || run.hermesRunId) return;
+   if (observing) {
+     if (run.assistantRun?.attemptId !== observing.attemptId || !applyObservation(run,changed)) return;
+     const cancel = run.stopRequestedAt && !run.cancelSentAt && changed.turnId && !settled(run);
+     if (cancel) run.cancelSentAt = new Date().toISOString();
+     saveThread(latest);
+     if (cancel) void cancelTurn({liveRun:changed});
+     if (settled(run)) {
+       finalizeRun(latest.id);
+       drainQueuedTurn(latest.id);
+     }
+     return true;
+   }
    if (!run.turnId && run.attemptId) run.turnId = recovered.liveRun.turnId;
    if (run.attemptId && !run.turnId && recovered.liveRun.startRejected) {
      Object.assign(run,recovered.liveRun);
@@ -1141,6 +1177,7 @@ function summarizeThread(thread) {
         queuedAt:thread.liveRun.queuedAt, submittedAt:thread.liveRun.submittedAt,
         attemptId:thread.liveRun.attemptId, startedAt:thread.liveRun.startedAt,
         firstProgressAt:thread.liveRun.firstProgressAt, deliveryCheckedAt:thread.liveRun.deliveryCheckedAt,
+        ...(thread.liveRun.stages ? {stages:thread.liveRun.stages} : {}),
         provider: thread.liveRun.provider,
         turnId: thread.liveRun.turnId,
         threadId: thread.liveRun.threadId,
@@ -2122,6 +2159,7 @@ export function createServer({workdaySource, guard}={}) {
           const userTurn = {
             id: `turn-${crypto.randomBytes(4).toString("hex")}`,
             role: "user", queueId, clientRequestId: item.clientRequestId,
+            ...(item.autoAssist ? {autoAssist:true} : {}),
             provider: run.provider || initial.activeProvider, model: initial.activeModel,
             effort: initial.activeEffort, serviceTier: initial.activeServiceTier ?? null,
             content: item.content, ...(executorQueued ? { executorQueued } : { steered: true }),
@@ -2264,7 +2302,7 @@ export function createServer({workdaySource, guard}={}) {
         const sendCancel = !settled(run) && !run.stopRequestedAt && run.status !== "paused";
         if (sendCancel) {
           run.stopRequestedAt = now;
-          if (run.turnId || run.hermesRunId) run.cancelSentAt = now;
+          if (run.turnId || run.hermesRunId || run.assistantRun?.turnId) run.cancelSentAt = now;
         }
         saveThread(initial);
         let accepted = false, failure, response;
@@ -2275,7 +2313,7 @@ export function createServer({workdaySource, guard}={}) {
               accepted = true;
             } catch (err) { failure = err.message; }
           } else {
-            const result = await cancelTurn(initial);
+            const result = await cancelTurn(run.assistantRun ? {liveRun:run.assistantRun} : initial);
             accepted = result.ok;
             failure = result.error;
           }
@@ -2330,7 +2368,7 @@ export function createServer({workdaySource, guard}={}) {
           const prior = current.turns.find(t => t.role === "user" && t.clientRequestId === requestId);
           const existing = prior || current.queuedTurns?.find(q => q.clientRequestId === requestId);
           if (!existing) return false;
-          if (existing.content !== content || existing.provider !== (body.provider || existing.provider)
+          if (!!existing.autoAssist !== (body.autoAssist === true) || existing.content !== content || existing.provider !== (body.provider || existing.provider)
               || existing.model !== (body.model || existing.model)
               || (body.effort && body.effort !== existing.effort)
               || (existing.quotedTurn?.id || "") !== String(body.quotedTurn?.id || "").trim()
@@ -2386,6 +2424,7 @@ export function createServer({workdaySource, guard}={}) {
         if (handleReplay(current)) return;
         current.queuedTurns ||= [];
         current.queuedTurns.push({ id:"q-"+crypto.randomUUID(),protocol:2,clientRequestId:requestId,
+          ...(body.autoAssist === true ? {autoAssist:true} : {}),
           content,provider:nextProvider,model:nextModel,effort:nextEffort,serviceTier,attachments,
           ...(quotedTurn ? {quotedTurn} : {}),queuedAt:new Date().toISOString() });
         numberQueue(current);
@@ -2428,6 +2467,8 @@ export function createServer({workdaySource, guard}={}) {
         const body = await readJsonBody(req);
         const task = String(body.task || "").trim();
         if (!looksLikeLargeTask(task)) return sendJson(res, 200, { suggest: false, reason: "small" });
+        // A normal chat must not send a draft to a separate planning service.
+        if (body.localOnly === true) return sendJson(res, 200, {suggest:true,reason:"local-rules"});
         try {
           const plan = await Promise.race([
             hermesPlan(task),
