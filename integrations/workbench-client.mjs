@@ -42,6 +42,14 @@ async function read(endpoint, body, timeoutMs = 30000, signal) {
   }
   return data;
 }
+export async function agyPool(payload) {
+  try {
+    return await read('/api/agy-pool',payload,10000);
+  } catch (error) {
+    if (error.httpStatus===409) return {error:'unavailable'};
+    throw error;
+  }
+}
 export async function rpc(method, params={}, timeoutMs = 30000, signal) {
   const reply = await read('/api/rpc', {id:crypto.randomUUID(), method, params}, timeoutMs, signal);
   if (reply.type !== 'rpc/result') { const error=new Error(JSON.stringify(reply.error || reply)); throw error; }
