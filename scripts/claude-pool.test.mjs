@@ -28,3 +28,16 @@ test('Claude session comes from thread storage and stays out of the browser resp
   assert.deepEqual(res.received,{session:'owned',mode:'auto',weights:{A:1,B:3}});
   assert.equal(res.data.session,undefined);
 });
+
+test('AGY panel resolves only the AGY owner and keeps credentials out of the request',async()=>{
+  const req=Readable.from([]);
+  req.method='GET';
+  req.headers={'sec-fetch-site':'same-origin'};
+  const res={writeHead(status){this.status=status;},end(){}};
+  let sent;
+  await handlePool(req,res,{path:'agy',provider:'agy',authorized:()=>true,
+    query:new URLSearchParams('thread=t'),lookup:()=>({nativeSessions:{agy:'a',claude:'c'}})},
+    async(_,payload)=>{sent=payload;return {accounts:[]};});
+  assert.equal(res.status,200);
+  assert.deepEqual(sent,{session:'a'});
+});
