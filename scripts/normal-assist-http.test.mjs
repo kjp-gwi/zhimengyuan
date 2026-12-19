@@ -136,10 +136,10 @@ async function fixture(t,{beforeDispatch=false}={}) {
   verifyMain();
   assert.deepEqual(row().turns.map(t => t.role), ["user"]);
   return {row, starts, interrupts, reads, post, shutdown, boot, verifyMain, planningRequests,
-    suggest:async () => {
+    suggest:async (mode, text) => {
       const res = await fetch("http://127.0.0.1:" + port + "/api/workflows/suggest", {
         method:"POST", headers:{"content-type":"application/json"},
-        body:JSON.stringify({task:task.content.repeat(25),localOnly:true}),
+        body:JSON.stringify({task:text, mode, localOnly:true}),
       });
       return res.json();
     },
@@ -149,7 +149,10 @@ async function fixture(t,{beforeDispatch=false}={}) {
 test("ordinary auto-assist keeps one visible conversation and replays a request without repeating any stage", async t => {
   const f = await fixture(t);
   assert.equal((await f.post()).replayed, true);
-  assert.equal((await f.suggest()).reason,"local-rules");
+  for (const mode of [undefined, "normal", "goal", "workflow"]) {
+    assert.equal((await f.suggest(mode, "hi")).reason, "small");
+    assert.equal((await f.suggest(mode, task.content.repeat(25))).reason, "local-rules");
+  }
   assert.equal(f.planningRequests.length,0);
   assert.equal((await f.post("turns",{...task,autoAssist:false})).http,409);
   f.finishCoding();
