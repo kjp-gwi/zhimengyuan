@@ -459,7 +459,8 @@ test("background recovery preserves edits committed while native read is pending
   nativeTurns.push(turn);
   try {
     const result = await request("refresh");
-    assert.equal(result.data.refreshing, true);
+    assert.equal(result.data.refreshing, false);
+    gate.check = request("refresh/recover", "POST", {check:true});
     await Promise.race([
       gate.entered.promise,
       delay(2500, undefined, { ref: false }).then(() => assert.fail("Native read was not requested")),
@@ -469,13 +470,14 @@ test("background recovery preserves edits committed while native read is pending
     gate.release.resolve();
     readGates.delete("session-refresh");
   }
+  assert.equal((await gate.check).status, 200);
   const saved = await waitFor(() => storedThread("refresh"), (thread) => thread.liveRun.status === "completed");
   assert.equal(saved.title, "edited during recovery");
   assert.equal(saved.pinned, true);
   assert.equal(saved.archived, true);
 });
 
-test("stop releases a blocked native read so the queued turn can start", async () => {
+test("stop waits for native termination before allowing the queue to start", async () => {
   const sessionId = "session-stop";
   const gate = { entered: Promise.withResolvers(), release: Promise.withResolvers() };
   readGates.set(sessionId, gate);
@@ -486,8 +488,13 @@ test("stop releases a blocked native read so the queued turn can start", async (
       delay(2500, undefined, { ref: false }).then(() => assert.fail("Native read was not requested")),
     ]);
     assert.equal((await send("stop", "after-hold", "queued")).status, 202);
-    const stopped = await request("stop/stop", "POST");
-    assert.equal(stopped.data.remoteCanceled, true);
+    const stopped = await request("stop/stop?protocol=2", "POST");
+    assert.equal(stopped.data.stopped, false);
+    assert.equal(stopped.data.cancelAccepted, true);
+    const attempts = nativeTurns.filter(t => t.threadId === sessionId);
+    assert.equal(attempts.length, 1);
+    attempts[0].status = "interrupted";
+    gate.release.resolve();
     const next = await waitFor(() => storedThread("stop"), thread =>
       thread.liveRun?.clientRequestId === "after-hold" && thread.liveRun.status === "running");
     complete(nativeTurns.find(turn => turn.id === next.liveRun.turnId));
@@ -898,7 +905,7 @@ test("syncAsyncFollowups imports completed out-of-turn async AGY messages once",
   assert.equal(second.length, 0);
 });
 
-test("executeTurn auto-interrupts stalled runs and preserves partial agentMessage", async () => {
+test("stalled execution preserves partial items without fabricating completion", async () => {
   assert.notEqual(
     client.itemsProgressFingerprint([{ id: "a", status: "inProgress", text: "hi" }]),
     client.itemsProgressFingerprint([{ id: "a", status: "inProgress", text: "hello" }])
@@ -931,11 +938,11 @@ test("executeTurn auto-interrupts stalled runs and preserves partial agentMessag
     { pollIntervalMs: 50, stallTimeoutMs: 150 }
   );
   assert.ok(persisted >= 2);
-  assert.equal(thread.liveRun.status, "interrupted");
+  assert.equal(thread.liveRun.status, "unknown");
   assert.match(thread.liveRun.error, /无新进展/);
   assert.ok(thread.liveRun.lastProgressAt);
-  assert.equal(thread.turns.length, 1);
-  assert.match(thread.turns[0].content, /代码已改好，正在等待发布/);
+  assert.equal(thread.turns.length, 0);
+  assert.match(thread.liveRun.items[0].text, /代码已改好，正在等待发布/);
   assert.ok(nativeTurns.length > origLength);
 });
 
@@ -1028,7 +1035,7 @@ test("Claude slot wait survives the stall window, then a silent running turn tim
   assert.ok(acquiredAt >= started + 350);
   assert.ok(Date.now() - acquiredAt >= 145);
   assert.equal(seen.at(-1),false);
-  assert.equal(thread.liveRun.status,"interrupted");
+  assert.equal(thread.liveRun.status,"unknown");
 });
 
 test("a slot deadline cannot become a successful Claude reply", async () => {

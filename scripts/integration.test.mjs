@@ -1,3 +1,4 @@
+import { settled, recordState } from "../lib/execution-state.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -8,7 +9,7 @@ import { spawn, execFile, execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { applyRun } from "../integrations/hermes-client.mjs";
-import { isGoalCompletedReply, autoHealStaleUnknown, buildHandoffSummary } from "../server.mjs";
+import { isGoalCompletedReply, buildHandoffSummary } from "../server.mjs";
 import { isManagedWorktreePath } from "../backend/git-service.mjs";
 import { isOfficeFile } from "../backend/office-parser.mjs";
 
@@ -195,15 +196,15 @@ test("isGoalCompletedReply avoids false positives on negated phrases", () => {
   assert.equal(isGoalCompletedReply("尚未完成，未达成目标已达成条件。"), false);
 });
 
-test("autoHealStaleUnknown clears stale AGY locks and retains the original session", () => {
-  const nowMs = Date.parse("2026-11-26T02:25:00.000Z");
+test("unknown AGY attempts remain bound even as they age", () => {
+
   const fresh = {
     id: "th-fresh",
     activeProvider: "agy",
     nativeSessions: { agy: "sess-1" },
     liveRun: { status: "unknown", provider: "agy", turnId: "turn-1", acceptedAt: "2026-11-26T02:24:55.000Z" },
   };
-  assert.equal(autoHealStaleUnknown(fresh, { nowMs, maxAgeMs: 20_000 }), false);
+  recordState(fresh);
   assert.equal(fresh.liveRun.status, "unknown");
 
   const stale = {
@@ -213,8 +214,8 @@ test("autoHealStaleUnknown clears stale AGY locks and retains the original sessi
     providerThreads: { agy: "pt-2" },
     liveRun: { status: "unknown", provider: "agy", turnId: "turn-2", acceptedAt: "2026-11-26T02:24:00.000Z" },
   };
-  assert.equal(autoHealStaleUnknown(stale, { nowMs, maxAgeMs: 20_000 }), true);
-  assert.equal(stale.liveRun.status, "interrupted");
+  recordState(stale);
+  assert.equal(stale.liveRun.status, "unknown");
   assert.equal(stale.nativeSessions.agy, "sess-2");
   assert.equal(stale.providerThreads.agy, "pt-2");
 });
@@ -397,7 +398,7 @@ test("end-to-end API: bootstrap, rename, upload safety & cleanup, quota refresh,
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({
         type: "rpc/result",
-        result: { thread: { id: "native-th-1", turns: [{ id: "native-turn-1", status: "inProgress", items: [] }] } },
+        result: { thread: { id: "native-th-1", turns: [{ id: "native-turn-1", status: rpcCalls.some(c => c.method === "agent/turn/interrupt") ? "interrupted" : "inProgress", items: [] }] } },
       }));
       return;
     }
@@ -560,12 +561,18 @@ test("end-to-end API: bootstrap, rename, upload safety & cleanup, quota refresh,
     await new Promise((r) => setTimeout(r, 200));
 
     // Stop must attempt remote agent/turn/interrupt
-    const stopRes = await fetch(`${baseUrl}/api/threads/${upThread.id}/stop`, { method: "POST" });
-    assert.equal(stopRes.status, 200);
+    const stopRes = await fetch(`${baseUrl}/api/threads/${upThread.id}/stop?protocol=2`, { method: "POST" });
+    assert.equal(stopRes.status, 202);
     const stopBody = await stopRes.json();
-    assert.equal(stopBody.remoteCanceled, true);
+    assert.equal(stopBody.cancelAccepted, true);
+    assert.equal(stopBody.stopped, false);
     assert.ok(rpcCalls.some((c) => c.method === "agent/turn/interrupt"));
 
+    for (let i=0;i<50;i++) {
+      const snapshot = await fetch(`${baseUrl}/api/threads/${upThread.id}`).then(r=>r.json());
+      if (snapshot.thread.liveRun.status === "interrupted") break;
+      await new Promise(resolve=>setTimeout(resolve,50));
+    }
     const delRes = await fetch(`${baseUrl}/api/threads/${upThread.id}?force=1`, { method: "DELETE" });
     assert.equal(delRes.status, 200);
     assert.equal(fs.existsSync(path.join(tmpDir, "uploads", uploaded.storedName)), false);
@@ -684,38 +691,15 @@ test("isGoalCompletedReply: post-match negation in the same clause is rejected (
   assert.equal(isGoalCompletedReply("并未确认目标已达成。"), false);
 });
 
-test("autoHealStaleUnknown: unknown run with no turnId is always stale regardless of age", () => {
-  const thread = {
-    id: "th-no-tid",
-    activeProvider: "codex",
-    nativeSessions: { codex: "sess-x" },
-    providerThreads: { codex: "pt-x" },
-    liveRun: { status: "unknown", provider: "codex" }, // no turnId
-  };
-  // maxAgeMs is huge but absence of turnId forces isStale = true
-  assert.equal(autoHealStaleUnknown(thread, { nowMs: Date.now(), maxAgeMs: 999_999_999 }), true);
-  assert.equal(thread.liveRun.status, "interrupted");
-  assert.ok(thread.liveRun.completedAt, "completedAt must be set after healing");
-  assert.equal(thread.nativeSessions.codex, undefined, "nativeSessions handle must be cleared");
-  assert.equal(thread.providerThreads.codex, undefined, "providerThreads handle must be cleared");
-});
-
-test("autoHealStaleUnknown: non-unknown statuses and threads without liveRun are no-ops", () => {
-  const running = {
-    id: "th-running",
-    liveRun: { status: "running", turnId: "t1", acceptedAt: "2000-01-01T00:00:00.000Z" },
-  };
-  assert.equal(autoHealStaleUnknown(running, { nowMs: Date.now() }), false);
-  assert.equal(running.liveRun.status, "running");
-
-  const completed = {
-    id: "th-done",
-    liveRun: { status: "completed", turnId: "t2", acceptedAt: "2000-01-01T00:00:00.000Z" },
-  };
-  assert.equal(autoHealStaleUnknown(completed, { nowMs: Date.now() }), false);
-
-  const noLiveRun = { id: "th-idle", turns: [] };
-  assert.equal(autoHealStaleUnknown(noLiveRun, { nowMs: Date.now() }), false);
+test("neither missing IDs nor released leases prove execution stopped", () => {
+  const thread = {liveRun:{status:"unknown"},nativeSessions:{codex:"x"}};
+  recordState(thread);
+  assert.equal(thread.nativeSessions.codex,"x");
+  assert.equal(settled(thread.liveRun),false);
+  assert.equal(settled({status:"interrupted",reason:"lease_expired_reconciled:starting"}),false);
+  assert.equal(settled({status:"failed",outcomeUnknown:true}),false);
+  assert.equal(settled({status:"completed"}),true);
+  assert.equal(settled({status:"running"}),false);
 });
 
 test("buildHandoffSummary: tolerates turns with null or missing content without throwing", () => {
@@ -950,7 +934,7 @@ test("after restart a native turn completes without a browser, and only its queu
     id: "open", workspaceId: "w", title: "open", activeProvider: "codex", activeModel: "test",
     nativeSessions: {codex: "s"}, turns: [], updatedAt: now, createdAt: now,
     liveRun: {status: "running", provider: "codex", threadId: "s", turnId: "first", clientRequestId: "one"},
-    queuedTurns: [{id: "q", clientRequestId: "two", content: "next", provider: "codex", model: "test"}],
+    queuedTurns: [{id: "q", protocol:2, clientRequestId: "two", content: "next", provider: "codex", model: "test"}],
   };
   const paused = {...thread, id: "paused", liveRun: {...thread.liveRun, status: "paused", threadId: "p"}};
   fs.writeFileSync(file, JSON.stringify({workspaces: [{id: "w", path: dir}], threads: [thread, paused]}));
