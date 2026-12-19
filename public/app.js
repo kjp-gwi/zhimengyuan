@@ -94,7 +94,7 @@ import { copyText as copyTextToClipboard } from "./js/clipboard.js";
 import { initPowerInteractions } from "./js/shortcuts.js";
 
 const openImageLightbox = (src, alt = "") => openImageLightboxView(src, alt, haptic);
-import {openClaudePool} from './js/claude-pool.js';
+import {openAccountPool} from './js/claude-pool.js';
 const openReleaseModal = () => openReleaseModalView({ api, state, setDrawerOpen, showToast });
 
 const state = {
@@ -4167,7 +4167,7 @@ function bindEvents() {
       }
     });
   }
-  $("claude-pool-btn")?.addEventListener("click", () => openClaudePool(state.activeThreadId));
+  $("claude-pool-btn")?.addEventListener("click", () => openAccountPool(state.activeThreadId,state.selectedProvider));
   $("quota-refresh-btn").addEventListener("click", () => void refreshQuotas());
 
   $("provider-select").addEventListener("change", (e) => switchProvider(e.target.value));

@@ -1932,3 +1932,7 @@ dialog.claude-pool { width:min(420px,92vw); max-height:88dvh; padding:20px; bord
 .claude-pool footer {margin-top:18px}
 #claude-pool-btn:not([hidden]) {color:var(--claude);width:auto;white-space:nowrap;font-size:12px;padding:0 5px}
 #claude-pool-btn[hidden] {display:none}
+
+.claude-pool .pool-providers { display:flex; gap:4px; background:var(--bg-card); border-radius:12px; padding:4px; margin-top:12px }
+.claude-pool .pool-providers button { flex:1; border-color:transparent; color:var(--text-muted); font-weight:600 }
+.claude-pool .pool-providers [aria-pressed="true"] { color:var(--text); background:var(--accent-soft); border-color:var(--accent) }
