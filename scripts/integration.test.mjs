@@ -938,7 +938,7 @@ test("after restart a native turn completes without a browser, and only its queu
   };
   const paused = {...thread, id: "paused", liveRun: {...thread.liveRun, status: "paused", threadId: "p"}};
   fs.writeFileSync(file, JSON.stringify({workspaces: [{id: "w", path: dir}], threads: [thread, paused]}));
-  const starts = [], reads = [], fullReads = [];
+  const starts = [], reads = [], fullReads = [], dispatch = [];
   let done = false;
   const upstream = http.createServer(async (req, res) => {
     if (req.url !== "/api/rpc") return res.end('{"runs":[]}');
@@ -949,8 +949,15 @@ test("after restart a native turn completes without a browser, and only its queu
     const turn = {id, status: done ? "completed" : "inProgress", items: [{type:"agentMessage",text:done ? "full " + id : "working"}]};
     let result = {};
     if (method === "turn/start") {
+      dispatch.push([method,params.threadId]);
       starts.push(params.input[0].text);
       result = {turn:{id:"second"}};
+    } else if (method === "thread/read" && params.includeTurns === false) {
+      dispatch.push([method,params.threadId]);
+      result = {thread:{id:params.threadId,status:{type:"notLoaded"}}};
+    } else if (method === "thread/resume") {
+      dispatch.push([method,params.threadId,params.excludeTurns]);
+      result = {thread:{id:params.threadId,status:{type:"idle"}}};
     } else if (method === "thread/read" || method === "thread/turns/list") {
       reads.push(params.threadId);
       if (method === 'thread/read') fullReads.push(id);
@@ -980,6 +987,7 @@ test("after restart a native turn completes without a browser, and only its queu
   done = true;
   await until(row=>row.liveRun.turnId==="second" && row.liveRun.status==="completed");
   const rows = JSON.parse(fs.readFileSync(file)).threads;
+  assert.deepEqual(dispatch, [["thread/read","s"],["thread/resume","s",true],["turn/start","s"]]);
   assert.deepEqual(fullReads, ["first","second"]);
   assert.deepEqual(starts,["next"]);
   assert.deepEqual(rows[0].turns.filter(x=>x.role==="assistant").map(x=>x.content),["full first","full second"]);

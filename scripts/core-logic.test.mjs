@@ -123,6 +123,10 @@ before(async () => {
         break;
       case "thread/read":
       case "agent/thread/read": {
+        if (method === "thread/read" && params.includeTurns === false) {
+          result = { thread: { id: params.threadId, status: { type: "idle" } } };
+          break;
+        }
         const turns = nativeTurns.filter((turn) => turn.threadId === params.threadId);
         const gate = readGates.get(params.threadId);
         if (gate) {
