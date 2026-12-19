@@ -146,3 +146,7 @@ SQLite summary views use the same revision snapshot as the expanded active threa
 Set `CLAUDE_POOL_SOCKET` to a private Unix socket served by your executor. Leave it unset to hide the account panel. The owner-only, same-origin endpoint accepts GET for status or POST with a mode (`auto` or an account ID) and integer weights from 1 to 10. The server resolves the native Claude session from the selected thread. The UI sends no authentication material to the scheduler.
 
 The socket uses one JSON line per request and response. Requests carry `session` (nullable) and, for updates, `mode` and `weights`. Reply with `mode`, `owner` (nullable account ID), and `accounts`. Each account has `id`, `ready`, `running`, `weight` and `limits`. Each reported window contains `left` (remaining percent or null), `reset` (Unix seconds or zero), and `blocked`. Return only public status fields. Use the official CLI to sign in on the executor. Keep existing sessions on their original account and apply policy changes to new conversations only.
+
+### AGY account settings
+
+The account panel also supports AGY through the authenticated Workbench endpoint `POST /api/agy-pool`. The WebUI resolves the native AGY session for each thread. Reads carry only the session, while updates include an explicit mode and integer weights. The executor owns the account mapping and retains existing conversations. A fresh quota snapshot indicates availability. Missing usage data is shown as unknown. Interactive Google verification stays on the executor. No login credentials enter the panel.
