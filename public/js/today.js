@@ -1,6 +1,7 @@
+import {canTry, trialDraft, trialUses} from "./trials.js";
 import { getLocale, t } from "./i18n.js";
 // The workday panel creates drafts only. Sending remains in the ordinary composer.
-export function initToday({api,selectThread,threadId,insertDraft,closeMenu,openInsights,prepareOpen}){
+export function initToday({api,selectThread,threadId,insertDraft,closeMenu,openInsights,prepareOpen,trialContext,showSource}){
   const dlg=document.getElementById("workday"), root=dlg.querySelector(".wd-body");
   const msg=dlg.querySelector("[role=status]");
   let data,loading=false,section="now",origin,refreshTimer,handoff;
@@ -194,6 +195,45 @@ export function initToday({api,selectThread,threadId,insertDraft,closeMenu,openI
     }
     form.onsubmit=e=>e.preventDefault();box.append(form);c.append(box);
   }
+  function showTrial(item,c) {
+    if (!trialContext) return;
+    const decision = data.decisions.find(d => d.id === item.id);
+    if (decision?.choice !== "accept") return;
+    const {threads, workspace, empty} = trialContext();
+    if (!canTry(item, decision, threads, workspace)) {
+      c.append(el("p","采纳记录缺少当前版本或同工作区样本，请重新核对。"));
+      return;
+    }
+    c.append(el("p","采纳仅记决定，试用草稿须自行发送。只读回放不会修改共享技能。"));
+    const draft = button("起草一次试用",()=>{
+      const current = trialContext();
+      if (!current.empty || current.workspace !== workspace || !canTry(item,decision,current.threads,workspace)) {
+        msg.textContent="请在同工作区打开空白输入框，移除附件与引用后再试。";
+        return;
+      }
+      append(trialDraft(decision));
+    });
+    if (!empty) c.append(el("p","请在同工作区打开空白输入框，移除附件与引用后再试。"));
+    draft.disabled = !empty;
+    c.append(draft);
+  }
+  function showUses(row,c){
+    if (row.choice !== "accept" || !row.fingerprint || !row.threadIds?.length || !trialContext) return;
+    const {threads, workspace} = trialContext();
+    const uses = trialUses(row, threads, workspace);
+    const status = {verified:"产物核验通过",confirmed:"仅人工收件",rejected:"已退回",pending:"交付待核验",
+      interrupted:"人工或执行中断，不计成败",unknown:"结果待核对"};
+    c.append(el("p","版本 " + row.fingerprint));
+    if (!uses.length) c.append(el("p","已加载消息中未找到原样发送的试用草稿"));
+    for (const u of uses) {
+      c.append(el("p","已试用 · " + (status[u.status] || status.unknown)));
+      const trace=el("details");
+      trace.append(el("summary","核对依据"),literal("p",[u.requestId,u.turnId,u.answerId,u.deliveryId].filter(Boolean).join(" · ")),
+        button("试用原文",()=>showSource(u.threadId,u.turnId)));
+      if(u.answerId)trace.append(button("交付原文",()=>showSource(u.threadId,u.answerId)));
+      c.append(trace);
+    }
+  }
   function showIdeas(){
     root.append(el("h3","以后不要让我重复处理"),el("p","先判断能否删掉这一步，再考虑交接、模板、脚本和技能。这里的决定只作记录。"));
     if(!data.ideas.length)card("暂未找到足够的重复证据","从当前对话开始，找一个能去掉的步骤。").append(button("起草改进提案",()=>append("只读复盘这次工作。先排除重试、引用和必要确认。比较取消、交接、模板、脚本和技能。只给出一个候选，附反例、退路和停止条件，证据不够就说明缺口，不改文件。")));
@@ -203,6 +243,7 @@ export function initToday({api,selectThread,threadId,insertDraft,closeMenu,openI
       c.append(button("起草改进提案",()=>append("工作台识别到一组重复信号。"+item.evidence+"。只用当前对话中有依据的事实。按取消、交接、模板、脚本和技能的顺序选择一项。请写反例、授权边界、两条回放和停用条件。缺证先列问题，不改文件或外发。")));
       for(const [i,id] of item.threadIds.entries())c.append(button("样本 "+(i+1),()=>visit(id)));
       decision(item,c);
+      showTrial(item,c);
     }
     if(data.advice){
       const a=card(data.advice.title,data.advice.reason+"。"+data.advice.action,false,root,true);
@@ -228,7 +269,8 @@ export function initToday({api,selectThread,threadId,insertDraft,closeMenu,openI
     }
     root.append(el("h3","我的决定"));
     if(!data.decisions.length)root.append(el("p","暂无个人决定。"));
-    for(const row of data.decisions.slice(0,24))card(tUI(choiceName[row.choice])+" · "+row.title,stamp(row.at)+" · "+row.note+"\n"+row.evidence,false,root,true);
+    root.append(el("p","仅核对当前工作区已加载的消息。引用、修改后的草稿和重复回执不计入。产物核验仅说明交付记录，仍需判断试用是否有用。"));
+    for(const row of data.decisions.slice(0,24))showUses(row,card(tUI(choiceName[row.choice])+" · "+row.title,stamp(row.at)+" · "+row.note+"\n"+row.evidence,false,root,true));
   }
   function showSchedule(){
     const form=el("form",null,"wd-schedule");

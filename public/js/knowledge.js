@@ -245,6 +245,15 @@ function initKnowledgeUI() {
           const item = createEl("div", "kn-link-item");
           item.appendChild(createEl("div", "", `← ${l.title}`));
           if (l.snippet) item.appendChild(createEl("div", "kn-link-snippet", l.snippet));
+          if (l.turnId) {
+            const source = createEl("button", "kn-btn", "查看引用原文");
+            source.type = "button";
+            source.addEventListener("click", event => {
+              event.stopPropagation();
+              window.dispatchEvent(new CustomEvent("zmy-show-source", {detail:{threadId:l.sourceId,turnId:l.turnId}}));
+            });
+            item.append(source);
+          }
           item.addEventListener("click", () => openReferencePane(l.sourceId));
           backSec.appendChild(item);
         }

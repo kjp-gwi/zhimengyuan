@@ -1,3 +1,4 @@
+import {needsCheck} from "./task-controls.js";
 /**
  * Pure thread attention/status classification helpers (ORCA-inspired fleet status).
  * Shared by public/app.js and unit tests.
@@ -43,6 +44,8 @@ export function classifyThreadStatus(thread) {
   if (!thread || typeof thread !== "object") return "idle";
   const lr = thread.liveRun;
   const runStatus = lr && typeof lr.status === "string" ? lr.status : "";
+  if (needsCheck(lr) || thread.workflow?.detailPending || thread.queueBlockReason === "历史队列等待手动确认" ||
+      thread.queuedTurns?.[0]?.steerUncertain) return "unknown";
   if (lr?.deliveryCheck || lr?.checkingDelivery) return "checking";
   if (RUNNING_RUN.has(runStatus)) return "running";
   if (runStatus === "paused") return "paused";
@@ -108,6 +111,7 @@ export function countVerifiedThreads(threads, unreadSet = null) {
  * never reported as success.
  */
 export function runFinishOutcome(thread) {
+  if (needsCheck(thread?.liveRun)) return "unknown";
   const s = thread?.liveRun?.status;
   if (s === "completed") return "completed";
   if (s === "failed" || s === "error") return "failed";

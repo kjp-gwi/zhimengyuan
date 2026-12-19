@@ -302,6 +302,7 @@ export const QUOTE_INLINE_LIMIT = 1200;
 export function quotedTurnPayload(quoted, limit = QUOTE_INLINE_LIMIT) {
   if (!quoted) return null;
   const payload = { id: quoted.id, role: quoted.role, roleLabel: quoted.roleLabel, preview: quoted.preview };
+  if (quoted.sha256) payload.sha256 = quoted.sha256;
   const content = str(quoted.content);
   if (!quoted.id || content.length <= limit) payload.content = content;
   return payload;
@@ -784,7 +785,16 @@ export function createGarden(deps) {
       det.appendChild(el("summary", "", `要求 ${detail.length || a.steps.length} · 证据 ${a.evidence.length}${a.gaps?.length ? ` · 缺口 ${a.gaps.length}` : ""}`));
       if (detail.length) {
         const ol = el("ol", "garden-list");
-        for (const s of detail) ol.appendChild(el("li", "", `${s.kindLabel ? `［${s.kindLabel}］` : ""}${s.text}`));
+        for (const [index, s] of detail.entries()) {
+          const li = el("li", "", `${s.kindLabel ? `［${s.kindLabel}］` : ""}${s.text}`);
+          if (s.turnId && deps.showSource) {
+            const source = btn("查看原文", {className:"garden-btn is-link"});
+            source.setAttribute("aria-label", `查看原文 · 第 ${index+1} 条要求`);
+            source.addEventListener("click", () => deps.showSource(a.threadId,s.turnId));
+            li.append(source);
+          }
+          ol.append(li);
+        }
         det.append(el("h4", "garden-sub", "本次交付对应的要求与修正（来源：原对话，不代表已解决）"), ol);
       } else if (a.steps.length) {
         const ol = el("ol", "garden-list");
@@ -815,6 +825,11 @@ export function createGarden(deps) {
       setTimeout(() => { copy.textContent = "复制"; }, 1400);
     });
     actions.append(toDraft, copy);
+    if (a.source?.turnId && deps.showSource) {
+      const source = btn("核对交付原文", {className:"garden-btn is-link"});
+      source.addEventListener("click", () => deps.showSource(a.threadId,a.source.turnId));
+      actions.append(source);
+    }
     if (a.threadId) actions.appendChild(jumpBtn(dialog, a.threadId));
     card.appendChild(actions);
     return card;
