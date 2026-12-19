@@ -140,3 +140,9 @@ POST /api/threads/{id}/delivery takes the current delivery id and action confirm
 POST /api/threads/{id}/resume requires expectedRun from recoveryKey in public/js/recovery.js. Only an identified failed or interrupted attempt with no pending work can be reset. A bound native session also requires a live read confirming the exact last turn failed or was interrupted. Without a native turn ID, only a definitive start rejection or a matched failed workflow is eligible. A missing confirmation, stale key, unresolved workflow or missing key returns 409. Refresh older clients before trying again. Restored text remains an unsent draft.
 
 SQLite summary views use the same revision snapshot as the expanded active thread. The database schema and the JSON fallback are unchanged.
+
+### Optional Claude account scheduling
+
+Set `CLAUDE_POOL_SOCKET` to a private Unix socket served by your executor. Leave it unset to hide the account panel. The owner-only, same-origin endpoint accepts GET for status or POST with a mode (`auto` or an account ID) and integer weights from 1 to 10. The server resolves the native Claude session from the selected thread. The UI sends no authentication material to the scheduler.
+
+The socket uses one JSON line per request and response. Requests carry `session` (nullable) and, for updates, `mode` and `weights`. Reply with `mode`, `owner` (nullable account ID), and `accounts`. Each account has `id`, `ready`, `running`, `weight` and `limits`. Each reported window contains `left` (remaining percent or null), `reset` (Unix seconds or zero), and `blocked`. Return only public status fields. Use the official CLI to sign in on the executor. Keep existing sessions on their original account and apply policy changes to new conversations only.
