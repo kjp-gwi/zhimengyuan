@@ -1789,3 +1789,35 @@ button, a { touch-action: manipulation; }
   margin-right: 6px;
   vertical-align: middle;
 }
+
+/* Historical views leave the live transcript, draft and event stream in place. */
+:is(.source-reader,.task-release):modal { overscroll-behavior: contain; }
+:is(.source-reader,.task-release)::backdrop { overflow: hidden; overscroll-behavior: contain; }
+.source-reader .garden-dialog-head { align-items: center; }
+.source-reader .garden-dialog-sub { overflow-wrap: anywhere; }
+.source-reader .source-scroll { min-block-size: 0; scroll-padding: 12px; }
+.source-reader .source-message { margin-block-start: 10px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); }
+.source-reader .quote-highlight { background: var(--accent-soft); border-color: var(--accent); }
+.source-reader .source-message-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.source-reader .source-message-head time { color: var(--text-muted); font-size: 12px; margin-inline-end: auto; }
+.source-reader .source-text, .source-reader .source-previous { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; font-size: 14px; margin-block-start: 6px; }
+.source-reader .source-previous { color: var(--text-muted); border-inline-start: 2px solid var(--accent); padding-inline-start: 8px; }
+.source-reader .source-controls:not(:empty) { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 14px; border-block-start: 1px solid var(--border); }
+.source-reader .garden-btn, .task-release .garden-btn { min-height: 36px; }
+.task-release form { padding: 18px; overflow-y: auto; overflow-wrap: anywhere; }
+.task-release h2 { font-size: 17px; margin: 0; }
+.task-release form p { line-height: 1.6; }
+.task-release button + button { margin-inline-start: 8px; }
+button.msg-quote-ref { color: inherit; font: inherit; text-align: start; max-inline-size: 100%; border-block: 0; border-right: 0; }
+button.msg-quote-ref .msg-quote-ref-text { max-inline-size: 100%; }
+#run-status:has([data-recover]) { justify-content: flex-start; }
+#run-status:has([data-recover]) span { flex: 1 1 230px; }
+#run-status [data-recover=release] { background: transparent; color: var(--text); border-color: var(--border-strong); }
+#composer-quote-bar .garden-btn { flex-shrink: 0; white-space: nowrap; }
+@media (max-width: 860px) {
+  .source-reader .garden-btn, .task-release .garden-btn { min-block-size: 44px; }
+  .source-reader .source-controls .garden-btn { flex: 1 0 auto; }
+}
+.source-message > button { margin-block-start: 6px; margin-inline-end: 8px; }
+.source-execution { color: var(--text-muted); font-size: 12px; line-height: 1.65; overflow-wrap: anywhere; margin-block: 6px; }
+.source-execution summary { cursor: pointer; padding-block: 4px; }
