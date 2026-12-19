@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -52,21 +53,21 @@ export async function getGitStatus(cwd, { countOnly = false } = {}) {
   }
   const { stdout: branchOut } = await runGit(cwd, ["branch", "--show-current"]);
   const branch = branchOut.trim() || "HEAD";
-  const { stdout: statusOut } = await runGit(cwd, ["status", "--porcelain=v1", "-uall"]);
-  const files = statusOut
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => {
-      const xy = line.slice(0, 2);
-      const filePath = line.slice(3).trim();
-      return {
-        path: filePath,
-        indexStatus: xy[0],
-        worktreeStatus: xy[1],
-        staged: xy[0] !== " " && xy[0] !== "?",
-        untracked: xy === "??",
-      };
+  // Porcelain -z preserves whitespace and UTF-8. Renames put the new name first.
+  const { stdout: statusOut } = await runGit(cwd, ["status", "--porcelain=v1", "-z", "-uall"]);
+  const entries = statusOut.split("\0");
+  const files = [];
+  for (let i = 0; i < entries.length && entries[i]; i++) {
+    const xy = entries[i].slice(0, 2);
+    files.push({
+      path: entries[i].slice(3),
+      indexStatus: xy[0],
+      worktreeStatus: xy[1],
+      staged: xy[0] !== " " && xy[0] !== "?",
+      untracked: xy === "??",
     });
+    if (/[RC]/.test(xy)) i++;
+  }
   let recentCommits = [];
   try {
     const { stdout: logOut } = await runGit(cwd, [
@@ -86,26 +87,56 @@ export async function getGitStatus(cwd, { countOnly = false } = {}) {
   return { cwd, branch, files, recentCommits };
 }
 
+const digest = value => createHash("sha256").update(value).digest("hex");
+
+async function commitId(cwd, ref) {
+  return (await runGit(cwd, ["rev-parse", "--verify", "--end-of-options", ref + "^{commit}"])).stdout.trim();
+}
+
+async function diffRange(cwd, scope, ref, sha) {
+  if (scope === "commit") {
+    if (!/^[0-9a-fA-F]{4,64}$/.test(sha)) throw new Error("请选择有效提交");
+    const head = await commitId(cwd, sha);
+    const parents = (await runGit(cwd, ["rev-list", "--parents", "-n1", head])).stdout.trim().split(" ").slice(1);
+    return { head, base: parents.join(" ") || "root", args: ["show", "--format=", head] };
+  }
+  if (scope === "branch") {
+    if (!/^(?!-)[a-zA-Z0-9._/~^-]+$/.test(ref)) throw new Error("无效的比较基线");
+    const [head, from] = await Promise.all([worktreeHead(cwd), commitId(cwd, ref)]);
+    const base = (await runGit(cwd, ["merge-base", from, head])).stdout.trim();
+    return { base, head, args: ["diff", base, head] };
+  }
+  if (scope !== "unstaged") throw new Error("无效的比较范围");
+  // An unborn branch can already have staged files. --full-index pins the
+  // prior object IDs in the patch, including index changes on the same HEAD.
+  const head = await runGit(cwd, ["rev-parse", "--verify", "-q", "HEAD"]).then(
+    result => result.stdout.trim(),
+    error => { if (error.code === 1) return "unborn"; throw error; },
+  );
+  return { head, base: "index", args: ["diff"] };
+}
+
 export async function getGitDiff(cwd, { scope = "unstaged", baseRef = "", sha = "", filePath = "" } = {}) {
-  const args = ["diff", "--no-color"];
-  if (scope === "commit" && sha) {
-    if (!/^[0-9a-fA-F]{4,40}$/.test(sha)) throw new Error("Invalid commit SHA");
-    args.length = 0;
-    args.push("show", "--no-color", "--format=", sha);
-  } else if (scope === "branch") {
-    const ref = baseRef && /^[a-zA-Z0-9._/-]+$/.test(baseRef) ? baseRef : "HEAD~1";
-    args.push(`${ref}...HEAD`);
+  const relative = path.relative(cwd, path.resolve(cwd, filePath));
+  if (filePath && (path.isAbsolute(filePath) || !relative || relative === ".." || relative.startsWith(`..${path.sep}`))) {
+    throw new Error("filePath must be relative to the workspace");
   }
-  if (filePath) {
-    const relative = path.relative(cwd, path.resolve(cwd, filePath));
-    if (path.isAbsolute(filePath) || !relative || relative === ".." || relative.startsWith(`..${path.sep}`)) {
-      throw new Error("filePath must be relative to the workspace");
-    }
-    args.unshift("--literal-pathspecs");
-    args.push("--", relative);
-  }
-  const { stdout } = await runGit(cwd, args);
-  return { scope, baseRef: baseRef || null, sha: sha || null, filePath: filePath || null, diff: stdout };
+  const ref = scope === "branch" ? baseRef || "HEAD~1" : "";
+  const [{ head, base, args }, { stdout: branch }] = await Promise.all([
+    diffRange(cwd, scope, ref, sha),
+    runGit(cwd, ["branch", "--show-current"]),
+  ]);
+  const root = fs.realpathSync(cwd);
+  const { dev, ino } = fs.statSync(root, { bigint: true });
+  const worktree = digest(JSON.stringify([root, String(dev), String(ino)]));
+  const { stdout: diff } = await runGit(root, [
+    "-c", "core.quotePath=false", "--literal-pathspecs", ...args,
+    "--no-color", "--no-ext-diff", "--no-textconv", "--full-index", "--relative",
+    "--src-prefix=a/", "--dst-prefix=b/", "--", ...(relative ? [relative] : []),
+  ]);
+  const binding = { worktree, branch: branch.trim() || null, scope, base, head, baseRef: ref || null,
+    sha: scope === "commit" ? sha : null, filePath: relative || null };
+  return { ...binding, diff, version: digest(JSON.stringify([binding, diff])) };
 }
 
 export async function commitGitChanges(cwd, { message, files = [] } = {}) {
