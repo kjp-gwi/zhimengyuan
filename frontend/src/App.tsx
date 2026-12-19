@@ -1,6 +1,7 @@
-import React, { useLayoutEffect } from "react";
+import React, { useLayoutEffect, useState } from "react";
 import { GitCompareArrows, GitBranch, Terminal, X } from "lucide-react";
 import { useStudioStore, type StudioTab } from "./stores/studioStore";
+import { currentTarget, verifyReview } from "./review/session";
 import { DiffPanel } from "./components/DiffPanel";
 import { WorktreePanel } from "./components/WorktreePanel";
 import { TerminalPanel } from "./components/TerminalPanel";
@@ -12,10 +13,12 @@ const TABS: Array<{ id: StudioTab; label: string; icon: React.ReactNode }> = [
 ];
 
 export const StudioApp: React.FC = () => {
-  const { open, activeTab, setOpen, setActiveTab } = useStudioStore();
+  const { open, activeTab, activeCwd, setOpen, setActiveTab } = useStudioStore();
+  const [threadId, setThreadId] = useState("");
 
   useLayoutEffect(() => {
     const onOpenTab = (e: Event) => {
+      setThreadId(currentTarget().threadId);
       const tab = (e as CustomEvent<StudioTab>).detail || "diff";
       const cur = useStudioStore.getState();
       if (cur.open && cur.activeTab === tab) cur.setOpen(false);
@@ -27,13 +30,16 @@ export const StudioApp: React.FC = () => {
       }
     };
     const onSetCwd = (e: Event) => {
+      setThreadId(currentTarget().threadId);
       const cwd = String((e as CustomEvent).detail || "");
       useStudioStore.getState().setActiveCwd(cwd);
     };
+    window.addEventListener("zmy-verify-review", verifyReview);
     window.addEventListener("zmy-open-tab", onOpenTab);
     window.addEventListener("zmy-set-cwd", onSetCwd);
     window.addEventListener("keydown", onKeyDown);
     return () => {
+      window.removeEventListener("zmy-verify-review", verifyReview);
       window.removeEventListener("zmy-open-tab", onOpenTab);
       window.removeEventListener("zmy-set-cwd", onSetCwd);
       window.removeEventListener("keydown", onKeyDown);
@@ -65,7 +71,7 @@ export const StudioApp: React.FC = () => {
           </button>
         </div>
         <div className="zmy-body">
-          {activeTab === "diff" && <DiffPanel />}
+          {activeTab === "diff" && <DiffPanel key={JSON.stringify([threadId, activeCwd])} threadId={threadId} />}
           {activeTab === "worktree" && <WorktreePanel />}
           {activeTab === "terminal" && <TerminalPanel />}
         </div>

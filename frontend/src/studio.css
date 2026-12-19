@@ -205,6 +205,7 @@
 
 /* ORCA-inspired Diff line annotations & Terminal reconnect status */
 .zmy-review-bar {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -226,15 +227,31 @@
   border-radius: 3px;
 }
 .zmy-diff-line.is-annotatable {
+  text-align: start;
+  inline-size: 100%;
+  border: 0;
+  font: inherit;
   cursor: pointer;
 }
+.zmy-diff-heading {
+  position: sticky;
+  top: -10px;
+  padding-block: 5px;
+  color: #b3c3d5;
+  background: #090d13;
+  font-size: 11px;
+}
+.zmy-diff-meta { color: #9cb1c9; }
+.zmy-diff-ctx { background: transparent; color: inherit; }
+.zmy-diff-file { background: #172d44; color: #b5d9fc; }
+.zmy-file-label { font-size: 11px; color: #93c5fd; }
 .zmy-diff-line.is-annotatable:hover {
   background: rgba(148, 163, 184, 0.12);
 }
 .zmy-diff-ln {
-  min-width: 34px;
+  min-width: 3ch;
   text-align: right;
-  opacity: 0.45;
+  color: #94a3b8;
   user-select: none;
   font-size: 11px;
 }
@@ -250,14 +267,15 @@
   color: #93c5fd;
   transition: opacity 0.12s ease;
 }
-.zmy-diff-line.is-annotatable:hover .zmy-diff-add-comment-ic {
+.zmy-diff-line.is-annotatable:is(:hover,:focus-visible) .zmy-diff-add-comment-ic {
   opacity: 0.9;
 }
 .zmy-diff-comment-box {
   display: flex;
   gap: 6px;
   padding: 6px 8px;
-  margin: 4px 0 6px 36px;
+  flex-wrap: wrap;
+  margin: 0;
   background: rgba(15, 23, 42, 0.72);
   border: 1px solid rgba(59, 130, 246, 0.45);
   border-radius: 8px;
@@ -269,7 +287,8 @@
   justify-content: space-between;
   gap: 8px;
   padding: 4px 8px;
-  margin: 2px 0 4px 36px;
+  margin: 2px 0;
+  overflow-wrap: anywhere;
   background: rgba(59, 130, 246, 0.16);
   border-left: 3px solid #60a5fa;
   border-radius: 4px;
@@ -287,6 +306,23 @@
 }
 .zmy-diff-note-del:hover {
   opacity: 1;
+}
+.zmy-review { font-size: 12px; overflow-y: auto; }
+.zmy-review .zmy-diff-view { min-block-size: 7rem; overflow-wrap: anywhere; }
+.zmy-review .zmy-badge, .zmy-review .zmy-file-chip { overflow-wrap: anywhere; max-inline-size: 100%; }
+.zmy-review-summary { max-block-size: 24dvh; overflow: auto; }
+.zmy-review-status { color: #fbc683; overflow-wrap: anywhere; }
+.zmy-review-status:empty { display: none; }
+.zmy-review .zmy-diff-note > span { flex: 1; }
+.zmy-review .zmy-diff-note strong { color: #fbc683; }
+.zmy-diff-comment-box label { flex: 0 0 100%; overflow-wrap: anywhere; }
+.zmy-review :is(button, input, select):focus-visible { outline: 2px solid #93c5fd; outline-offset: -2px; }
+.zmy-review button { min-block-size: 24px; min-inline-size: 24px; }
+@media (pointer: coarse) {
+  .zmy-review :is(input, select) { font-size: 1rem; }
+  .zmy-review :is(button, input, select) { min-block-size: 48px; min-inline-size: 48px; box-sizing: border-box; }
+  .zmy-review .zmy-diff-line.is-annotatable { align-items: center; }
+  .zmy-review .zmy-diff-add-comment-ic { opacity: 0.75; }
 }
 .zmy-term-status {
   font-size: 11px;
