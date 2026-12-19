@@ -121,6 +121,7 @@ const state = {
   composerCollapsed: readBoolPref("zmy-composer-collapsed", false),
   composerControlsOpen: false,
   composerMode: "normal",
+  autoAssist: readBoolPref("zmy-auto-assist", false),
   workflowPreview: null,
   workflowDebounce: null,
 };
@@ -1695,6 +1696,7 @@ function followupLabel(status) {
 }
 
 function supportsLiveSteering(thread) {
+  if (thread.liveRun?.stages && !thread.liveRun.turnId) return false;
   return (thread.liveRun?.provider || thread.activeProvider) === "codex";
 }
 
@@ -2806,6 +2808,11 @@ function updateRunStatus() {
   else if(run) {
     const labels={paused:STATUS_LABELS.paused,waiting:STATUS_LABELS.waiting,starting:'',running:waitingForSlot(run)?'Claude 排队中，空闲后自动开始':'',unknown:'连接暂时中断 · 结果待核对',completed:'本轮已结束（未验收）',failed:'执行失败',interrupted:'已中断'};
     text=run.connectionError?'状态同步暂时中断，正在重新连接；任务不会重复提交':(run.status in labels?labels[run.status]:'正在核对任务状态');
+    if (run.stages?.length && !run.connectionError && ["starting","running"].includes(run.status)) {
+      const stage = run.stages.at(-1);
+      text = stage.status === "running" ? [stage.label, stage.model, text].filter(Boolean).join(" · ")
+        : ["主模型执行", thread.activeModel, text].filter(Boolean).join(" · ");
+    }
     if (run.deliveryCheck || run.checkingDelivery) text = STATUS_LABELS.checking;
     if(run.error)text+=' · '+formatRunError(run.error);
     if(thread?.id && ['starting','running','completed','failed','interrupted','unknown'].includes(run.status)) text+=' · 对话 '+thread.id;
@@ -3152,6 +3159,7 @@ async function sendMessage() {
   const draftKey=currentDraftKey();
   const attachments=[...currentAttachments()];
   const rawDraft=input.value;
+  const autoAssist = state.composerMode === 'normal' && state.autoAssist && !hasReview(rawDraft);
   const rawText=rawDraft.trim();
   const content=rawText||(attachments.length?'请查看上传的附件':'');
   if(!content||submitting||receipts.get(state.activeThreadId)||taskRequests.has(state.activeThreadId))return;
@@ -3192,6 +3200,7 @@ async function sendMessage() {
         provider,
         model,
         clientRequestId:requestId,
+        autoAssist,
         ...(effort?{effort}:{}),
         serviceTier,
         ...(attachments.length?{attachments}:{}),
@@ -3289,6 +3298,8 @@ function syncComposerPlaceholder() {
 function setComposerMode(mode) {
   hideSuggestBanner();
   state.composerMode = mode;
+  $("auto-assist").closest("label").classList.toggle("hidden", mode !== "normal");
+  $("sheet-auto-assist").closest(".sheet-assist").classList.toggle("hidden", mode !== "normal");
   $("composer-controls-toggle")?.classList.toggle("hidden", mode === "workflow");
   for (const option of $("mode-sheet").querySelectorAll("[data-mode]")) {
     const selected = option.dataset.mode === mode;
@@ -3623,6 +3634,16 @@ function renderPaletteEntries(list, entries) {
 }
 
 function bindEvents() {
+  const toggles = [$("auto-assist"), $("sheet-auto-assist")];
+  for (const control of toggles) {
+    control.checked = state.autoAssist;
+    control.addEventListener("change", () => {
+      state.autoAssist = control.checked;
+      for (const toggle of toggles) toggle.checked = state.autoAssist;
+      localStorage.setItem("zmy-auto-assist", String(state.autoAssist));
+      if (state.autoAssist) hideSuggestBanner();
+    });
+  }
   // Responsive viewport height (mobile soft-keyboard aware)
   syncViewportHeight();
   window.addEventListener("resize", syncViewportHeight);
@@ -5345,15 +5366,16 @@ function hideSuggestBanner() {
     clearTimeout(suggestTimer);
     const reqSeq = ++suggestSeq;
     hideSuggestBanner();
-    if (text.length < 80 || mode === "workflow" || hasReview(text) || state.quotedTurn ||
+    if (text.length < 80 || (mode === "normal" && state.autoAssist) || mode === "workflow" || hasReview(text) || state.quotedTurn ||
         (key === dismissedKey && text === dismissedText)) return;
     suggestTimer = setTimeout(async () => {
       try {
+        if (mode === "normal" && state.autoAssist) return;
         const res = await api("/api/workflows/suggest", {
           method: "POST",
-          body: JSON.stringify({ task: text }),
+          body: JSON.stringify({ task: text, localOnly: mode === "normal" }),
         });
-        if (!res?.suggest || reqSeq !== suggestSeq || key !== currentDraftKey() ||
+        if ((mode === "normal" && state.autoAssist) || !res?.suggest || reqSeq !== suggestSeq || key !== currentDraftKey() ||
             state.composerMode !== mode || ev.target.value.trim() !== text) return;
         const banner = document.createElement("div");
         banner.id = "workflow-suggest-banner";

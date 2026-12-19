@@ -413,9 +413,14 @@
                     <span id="mode-current">普通</span>
                     <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 10 4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
                   </button>
-                  <button id="mode-normal-btn" type="button" class="mode-tab active" data-tooltip="普通模式：手动选择模型发送">普通</button>
+                  <button id="mode-normal-btn" type="button" class="mode-tab active" data-tooltip="选择主模型，在本对话内完成任务">普通</button>
                   <button id="mode-workflow-btn" type="button" class="mode-tab" data-tooltip="工作流模式：自动分析任务并分配给最合适的模型">🔄 工作流</button>
                   <button id="mode-goal-btn" type="button" class="mode-tab" data-tooltip="目标模式：设定最终目标与最大轮次，自动循环推进直到闭环">🎯 目标</button>
+                  <label class="auto-assist" for="auto-assist" data-tooltip="仅调用同一家模型，主模型负责最终回复。分工会额外使用额度。助手按要求只处理文字，执行器未强制只读。">
+                    <input id="auto-assist" type="checkbox" aria-describedby="auto-assist-hint">
+                    <span>自动分工</span>
+                  </label>
+                  <span id="auto-assist-hint" hidden>仅调用同一家模型，主模型负责最终回复。分工会额外使用额度。助手按要求只处理文字，执行器未强制只读。</span>
                   <button
                     id="composer-collapse-handle"
                     type="button"
@@ -538,6 +543,13 @@
         >完成</button>
       </div>
       <div id="mobile-model-picker" class="mobile-model-picker" role="region" aria-label="移动端模型设置">
+        <div class="sheet-assist">
+          <label class="auto-assist" for="sheet-auto-assist">
+            <input id="sheet-auto-assist" type="checkbox" aria-describedby="sheet-assist-hint">
+            <span>自动分工</span>
+          </label>
+          <div id="sheet-assist-hint">仅调用同一家模型，主模型负责最终回复。分工会额外使用额度。助手按要求只处理文字，执行器未强制只读。</div>
+        </div>
         <div id="sheet-provider-tabs" class="sheet-provider-tabs" role="tablist" aria-label="选择 Agent"></div>
         <div class="sheet-section-head">
           <span class="sheet-section-label">选择模型</span>
