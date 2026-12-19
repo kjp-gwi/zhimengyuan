@@ -1,3 +1,7 @@
+import { progressOnly, createPaintQueue } from "./js/paint.js";
+import {hasReview, verifyReview} from "./js/review-gate.js";
+import {createSourceReader, getSource, quoteChanged, showHandoff, showComparison} from "./js/source-reader.js";
+import { actionKey, executionDetails, addTaskActions, checkBody, confirmRelease, needsCheck, stopMessage, taskNotice } from "./js/task-controls.js";
 import { recoveryKey, recoveryText, acceptsRecovery, canRefillRecovery } from "./js/recovery.js";
 import { createWindowReader } from "./js/event-window.js";
 import { createReceipts, draftUnchanged, receiptState } from "./js/submission-receipts.js";
@@ -148,7 +152,15 @@ function quoteLatestAssistant(threadId) {
   if (!turn) { showToast("没有可引用的回复"); return; }
   setQuotedTurn(turn, `${providerShortLabel(turn.provider)} · ${turn.model || ""}`.replace(/ · $/, ""));
 }
+const showSource = createSourceReader({
+  api, active: () => state.activeThreadId, workspace: () => state.activeWorkspaceId, select: selectThread,
+  getThread: id => state.threads.find(t => t.id === id),
+  label: turn => turn.role === "user" ? "用户" : turn.role === "assistant" ? providerShortLabel(turn.provider) || "助手" : "系统",
+  timestamp: formatDateTime, highlight: highlightTermInElement, quote: setQuotedTurn,
+});
+window.addEventListener("zmy-show-source", e => showSource(e.detail.threadId,e.detail.turnId));
 const garden = createGarden({
+  showSource,
   api,
   showToast,
   confirm: showConfirmDialog,
@@ -333,8 +345,10 @@ function restoreChatScrollAnchor(container, scrollAnchor) {
   if (!scrollAnchor) return;
   if (!container.contains(scrollAnchor.anchor)) {
     const id = scrollAnchor.anchor.dataset.turnId;
-    if (!id) return;
-    const replacement = [...container.children].find(node => node.dataset.turnId === id);
+    const key = scrollAnchor.anchor.dataset.stepKey;
+    if (!id && !key) return;
+    const replacement = key ? container.querySelector(`[data-step-key="${CSS.escape(key)}"]`)
+      : [...container.children].find(node => node.dataset.turnId === id);
     if (!replacement) return;
     scrollAnchor.anchor = replacement;
   }
@@ -769,6 +783,12 @@ function renderThreads() {
         const jumpSearch = hit && Array.isArray(hit.matchedTurnIds) && hit.matchedTurnIds.length
           ? { query: searchQ, turnIds: hit.matchedTurnIds.slice(), index: -1 }
           : null;
+        if (jumpSearch && (cur.id !== state.activeThreadId ||
+            jumpSearch.turnIds.some(id => !threadTurns(cur).some(turn => turn.id === id)))) {
+          if (isMobileViewport()) setDrawerOpen(false);
+          showSource(cur.id, jumpSearch.turnIds.at(-1), {ids:jumpSearch.turnIds,query:searchQ});
+          return;
+        }
         selectThread(cur.id, { jumpSearch });
       });
     }
@@ -895,7 +915,7 @@ function renderThreads() {
     }
 
     // Delivery / review state tag — distinguishes 单轮结束 from 验收通过 at a glance.
-    const tagStatus = waitingForSlot(thread.liveRun) ? "queued" : ["review", "rejected", "verified", "confirmed", "interrupted", "unknown", "paused", "checking", "waiting", "failed"].includes(listStatus) ? listStatus : "";
+    const tagStatus = !needsCheck(thread.liveRun) && waitingForSlot(thread.liveRun) ? "queued" : ["review", "rejected", "verified", "confirmed", "interrupted", "unknown", "paused", "checking", "waiting", "failed"].includes(listStatus) ? listStatus : "";
     let stateTag = item.querySelector(".thread-state-tag");
     if (tagStatus) {
       if (!stateTag) {
@@ -1142,6 +1162,14 @@ function renderProviderControls() {
     handoffHint.textContent = `发送时将自动携带 ${providerShortLabel(thread.activeProvider)} → ${providerShortLabel(state.selectedProvider)} 精简上下文交接摘要`;
   } else {
     handoffHint.textContent = "";
+  }
+  if (thread && threadTurnCount(thread) > 0 && thread.activeProvider !== state.selectedProvider) {
+    const preview = document.createElement("button");
+    preview.type = "button";
+    preview.className = "garden-btn is-link";
+    preview.textContent = "交接预览";
+    preview.addEventListener("click", () => showHandoff(api,thread.id,state.selectedProvider,state.selectedModel,state.quotedTurn));
+    handoffHint.append(preview);
   }
 }
 
@@ -1414,13 +1442,9 @@ function renderMessages() {
       loadMoreBtn.style.cssText = "display:block;margin:8px auto 14px;padding:7px 16px;border-radius:999px;border:1px solid var(--border-subtle, rgba(255,255,255,0.12));background:var(--surface-2, rgba(255,255,255,0.05));color:var(--text-secondary, #9ca3af);font-size:12.5px;cursor:pointer;transition:background .15s,color .15s;";
       loadMoreBtn.textContent = `↑ 加载更早的历史消息（还有 ${remaining} 条）`;
       loadMoreBtn.addEventListener("click", () => {
-        loadMoreBtn.disabled = true;
-        loadMoreBtn.textContent = "正在加载更早历史…";
-        const label = "↑ 加载更早的历史消息（还有 " + remaining + " 条）";
-        void loadThreadDetail(thread.id, { full: true }).finally(() => {
-          loadMoreBtn.disabled = false;
-          loadMoreBtn.textContent = label;
-        });
+        const first = threadTurns(activeThread())[0];
+        if (first && state.activeThreadId === thread.id) showSource(thread.id, first.id);
+        else showToast("原文已不存在");
       });
       nodeCache.set(loadMoreKey, loadMoreBtn);
     }
@@ -1468,6 +1492,7 @@ function renderMessages() {
     if (quoteRef) {
       card.insertBefore(quoteRef, card.querySelector(".msg-body"));
     }
+    if (turn.role === "user" && turn.execution) card.insertBefore(executionDetails(turn),card.querySelector(".msg-footer"));
     const bodyEl = card.querySelector(".msg-body");
     if (turn.role === "assistant") {
       bodyEl.classList.add("md");
@@ -1680,7 +1705,7 @@ function queueAction(thread, item, index, onCard = false) {
   button.dataset.qAct = "steer";
   button.textContent = live ? (onCard ? "引导当前任务" : "引导") : (index ? "优先执行" : "下一条");
   button.dataset.tooltip = live ? "尝试实时引导，不支持时排到下一条" : "当前任务完成后优先执行";
-  button.disabled = pendingSteers.has(thread.id) || (!live && !index);
+  button.disabled = Boolean(thread.queueBlockReason && thread.queueBlockReason !== "等待上一条任务结束") || needsCheck(thread.liveRun) || pendingSteers.has(thread.id) || (!live && !index);
   if (pendingSteers.get(thread.id) === item.id) button.textContent = live ? "引导中…" : "调整中…";
   else if (item.steerUncertain) {
     button.disabled = true;
@@ -1702,7 +1727,7 @@ function steerNotice(result) {
 }
 
 async function steerQueuedTurn(thread, item) {
-  if (pendingSteers.has(thread.id) || item.steerUncertain) return;
+  if (pendingSteers.has(thread.id) || item.steerUncertain || needsCheck(thread.liveRun) || taskRequests.has(thread.id)) return;
   pendingSteers.set(thread.id, item.id);
   renderMessages();
   const path = "/api/threads/" + encodeURIComponent(thread.id);
@@ -1760,10 +1785,10 @@ function renderQueuedTurns(thread) {
   if (!queued.length) return;
   const header = document.createElement("div");
   header.className = "composer-queue-header";
-  header.textContent = queued.some(q => q.steerUncertain && pendingSteers.get(thread.id) !== q.id)
+  header.textContent = thread.queueBlockReason || (needsCheck(thread.liveRun) ? "后续任务暂缓" : queued.some(q => q.steerUncertain && pendingSteers.get(thread.id) !== q.id)
     ? "请核对引导记录，再编辑或删除待核对项"
     : !supportsLiveSteering(thread) ? "当前模型不支持实时引导，任务结束后按顺序执行"
-    : `待执行队列 (${queued.length}) · 当前任务完成后将自动追加执行`;
+    : `待执行队列 (${queued.length}) · 当前任务完成后将自动追加执行`);
   bar.appendChild(header);
   queued.forEach((item, idx) => {
     const row = document.createElement("div");
@@ -1798,7 +1823,7 @@ function renderQueuedTurns(thread) {
 async function restoreQueueItem(thread, item) {
   const confirmed = await showConfirmDialog({
     title: "恢复排队任务",
-    message: item.steerUncertain ? "引导结果待核对，恢复后仍暂停自动发送。" : "恢复到队列，对话空闲时立即执行",
+    message: item.steerUncertain ? "引导结果待核对，恢复后仍暂停自动发送。" : "恢复到队列，核对完成且对话空闲后按顺序执行。",
     detail: item.content,
     confirmText: "确认恢复",
   });
@@ -1887,14 +1912,14 @@ function renderRunProgress(thread) {
     renderedRunPanel.openKey = openKey;
     panel.open = expandedRunPanels.get(openKey) ?? (busy && !isMobileViewport());
   }
-  const statusTag = busy ? "" : run.status === "completed" ? "已完成" : run.status === "failed" ? "失败" : "已中断";
+  const statusTag = needsCheck(run) ? "" : busy ? "" : run.status === "completed" ? "已完成" : run.status === "failed" ? "失败" : "已中断";
   const steeredCount = Array.isArray(run.steeredItems) ? run.steeredItems.length : 0;
   const elapsedSec = run.startedAt ? Math.max(0, Math.floor((Date.now() - Date.parse(run.startedAt)) / 1000)) : null;
   const elapsedText = busy && elapsedSec !== null ? ` · ${elapsedSec}s` : "";
   const [, dot, label] = summary.firstElementChild.children;
   dot.className = `cc-dot ${busy ? "running" : run.status === "failed" ? "failed" : "done"}`;
   setRunText(label, [
-    waitingForSlot(run) ? "等待执行" : run.status === "starting" ? "正在连接执行器" : busy ? "执行中" : "工作步骤",
+    needsCheck(run) ? "结果待核对" : waitingForSlot(run) ? "等待执行" : run.status === "starting" ? "正在连接执行器" : busy ? "执行中" : "工作步骤",
     items.length ? ` · ${items.length} 步` : "",
     elapsedText,
     steeredCount ? ` · ⚡已合并 ${steeredCount} 条引导` : "",
@@ -1908,6 +1933,7 @@ function renderRunProgress(thread) {
   items.forEach((item, index) => {
     const key = item.id || `${item.type}:${index}`;
     const step = renderRunStep(item, steps.get(key), `${runKey}:${key}`);
+    step.element.dataset.stepKey = key;
     nextSteps.set(key, step);
   });
   reconcileChildren(timeline, [...nextSteps.values()].map(({ element }) => element));
@@ -2525,16 +2551,11 @@ function readActiveThreadCache(threadId) {
   return null;
 }
 
-async function loadThreadDetail(threadId, { full = false } = {}) {
+async function loadThreadDetail(threadId) {
   if (!threadId) return null;
-  full ||= expandedHistory.has(threadId);
-  if (full && useRecentEvents) {
-    useRecentEvents = false;
-    reconnectEventStream(true);
-  }
-  const flightKey = full ? `${threadId}:full` : threadId;
+  const flightKey = threadId;
   if (threadDetailInFlight.has(flightKey)) return threadDetailInFlight.get(flightKey);
-  const url = "/api/threads/" + encodeURIComponent(threadId) + (full ? "" : "?tail=30");
+  const url = "/api/threads/" + encodeURIComponent(threadId) + "?tail=30";
   const task = api(url)
     .then((data) => {
       const streamed = duringDetail.get(flightKey);
@@ -2542,8 +2563,7 @@ async function loadThreadDetail(threadId, { full = false } = {}) {
         ? streamed : data?.thread;
       if (!fullThread || !fullThread.id) return null;
       const current = state.threads.find(t => t.id === threadId);
-      if ((!full && expandedHistory.has(threadId)) || olderSnapshot(fullThread, current)) return current;
-      if (full) expandedHistory.add(threadId);
+      if (olderSnapshot(fullThread, current)) return current;
       fullThread.turnsLoaded = true;
       replaceThread(fullThread);
       if (state.activeThreadId === fullThread.id) {
@@ -2551,7 +2571,7 @@ async function loadThreadDetail(threadId, { full = false } = {}) {
       }
       renderThreads();
       if (state.activeThreadId === fullThread.id) {
-        if (!full && !userScrolledChat) {
+        if (!userScrolledChat) {
           pendingScrollToBottomThreadId = fullThread.id;
         }
         renderProviderControls();
@@ -2622,7 +2642,7 @@ function activateThread(threadId, syncDesktop = false) {
 function selectThread(threadId, opts = {}) {
   const jumpSearch = opts?.jumpSearch || null;
   saveCurrentDraft();
-  clearQuotedTurn();
+  if (threadId !== state.activeThreadId) clearQuotedTurn();
   const prevId = state.activeThreadId;
   if (prevId && prevId !== threadId) {
     void releaseEmptyThreadIfIdle(prevId);
@@ -2658,17 +2678,10 @@ function selectThread(threadId, opts = {}) {
   renderMessages();
   if (state.inChatSearch) {
     clearInChatSearchHighlights();
-    const allCardsPresent = state.inChatSearch.turnIds.every((id) =>
-      Boolean(document.querySelector(`.msg-card[data-turn-id="${CSS.escape(id)}"]`))
-    );
-    const jumped = allCardsPresent && jumpToInChatSearchIndex(state.inChatSearch.index);
-    if (!jumped) {
-      void loadThreadDetail(threadId, { full: true }).then(() => {
-        if (state.inChatSearch && state.inChatSearch.threadId === threadId && state.activeThreadId === threadId) {
-          clearInChatSearchHighlights();
-          jumpToInChatSearchIndex(state.inChatSearch.index);
-        }
-      });
+    if (!jumpToInChatSearchIndex(state.inChatSearch.index)) {
+      const {query,turnIds} = state.inChatSearch;
+      clearInChatSearch();
+      showSource(threadId,turnIds.at(-1),{ids:turnIds,query});
     }
   } else {
     clearInChatSearchHighlights();
@@ -2756,22 +2769,18 @@ function reconcileReceipt(thread) {
 }
 let pollTimer;
 let pollGeneration=0;
+const taskRequests = new Set();
 const runIsBusy=run=>run && !['completed','failed','interrupted'].includes(run.status);
-const expandedHistory = new Set();
 function olderSnapshot(incoming, current) {
   return Date.parse(current?.updatedAt) > Date.parse(incoming?.updatedAt);
 }
 function replaceThread(thread) {
   const i=state.threads.findIndex(t=>t.id===thread.id);
   const resolved = reconcileReceipt(thread);
-  if (olderSnapshot(thread, state.threads[i]) || (thread.hasMoreTurns && expandedHistory.has(thread.id))) return resolved;
+  if (olderSnapshot(thread, state.threads[i])) return resolved;
   bootUpdates?.add(thread.id);
-  if (Array.isArray(thread.turns) && !thread.hasMoreTurns) {
-    for (const key of [thread.id, thread.id + ":full"]) {
-      if (threadDetailInFlight.has(key)) duringDetail.set(key, thread);
-    }
-  }
-  if (Array.isArray(thread.turns) && thread.turns.length > 30 && !expandedHistory.has(thread.id)) {
+  if (Array.isArray(thread.turns) && threadDetailInFlight.has(thread.id)) duringDetail.set(thread.id, thread);
+  if (Array.isArray(thread.turns) && thread.turns.length > 30) {
     thread = { ...thread, turnCount: thread.turns.length, turns: thread.turns.slice(-30), hasMoreTurns: true };
   }
   if(i>=0)state.threads[i]=thread;
@@ -2802,12 +2811,14 @@ function updateRunStatus() {
     if(run.turnId && (text || ['starting','running','completed'].includes(run.status)))text+=' · 任务 '+run.turnId.slice(-12);
     text=text.replace(/^ · /,'');
   }
-  const expected = !submitting && !pendingSubmission && recoveryKey(thread);
+  const notice = taskNotice(thread, formatDateTime);
+  if (notice && !pendingSubmission) text = notice;
+  const expected = !notice && !submitting && !pendingSubmission && recoveryKey(thread);
   const canRecover = Boolean(expected);
   const canUnlockPending=Boolean(pendingSubmission?.uncertain && pendingSubmission.threadId===thread?.id);
   const refillText = canRecover && recoveryText(thread);
   const canRefill = Boolean(refillText);
-  const nextKey=`${text}|${expected}|${canRefill}|${canUnlockPending}|${pendingSubmission?.requestId || ""}`;
+  const nextKey=`${notice ? actionKey(thread) : ""}|${text}|${expected}|${canRefill}|${canUnlockPending}|${pendingSubmission?.requestId || ""}`;
   if(status.dataset.renderKey!==nextKey){
     status.dataset.renderKey=nextKey;
     status.replaceChildren();
@@ -2816,6 +2827,7 @@ function updateRunStatus() {
       span.textContent=text;
       status.appendChild(span);
     }
+    if(notice && !pendingSubmission) addTaskActions(status, thread, requestTaskAction);
     if(canUnlockPending){
       const unlockBtn=document.createElement('button');
       unlockBtn.type='button';
@@ -2858,20 +2870,26 @@ function updateRunStatus() {
       status.appendChild(retryBtn);
     }
   }
-  status.dataset.status=run?.status||'idle';
+  status.dataset.status=needsCheck(run)?'unknown':run?.status||'idle';
   status.hidden=!text;
   const sendBtn=$('send-btn');
-  const busy=Boolean(runIsBusy(run) && run?.status!=='unknown');
+  const busy=Boolean(runIsBusy(run) && !needsCheck(run));
+  const paused = Boolean(notice && !busy);
   const hasInput=Boolean(($('composer-input')?.value||'').trim()||currentAttachments().length);
   const locked=submitting||Boolean(pendingSubmission && pendingSubmission.threadId===thread?.id);
   const needsModel = hasInput && state.composerMode === "normal" && !selectedModelReady();
-  sendBtn.disabled=locked || needsModel;
+  const waiting = taskRequests.has(thread?.id);
+  status.querySelectorAll("[data-recover]").forEach(btn => { btn.disabled = waiting; });
+  sendBtn.disabled=locked || needsModel || waiting || Boolean(paused && !hasInput);
   if(submitting){
     sendBtn.textContent='发送中…';
     sendBtn.dataset.mode='sending';
   }else if(needsModel){
     sendBtn.textContent="等待模型目录…";
     sendBtn.dataset.mode="send";
+  }else if (paused) {
+    sendBtn.textContent=hasInput?'加入队列 ↵':'待核对';
+    sendBtn.dataset.mode=hasInput?'queue':'waiting';
   }else if(busy && !hasInput){
     sendBtn.textContent='停止任务 ■';
     sendBtn.dataset.mode='stop';
@@ -2915,22 +2933,57 @@ async function recoverFailedThread(threadId, expectedRun, refillText = "") {
   }
 }
 
-async function stopActiveRun() {
-  const thread=activeThread();
-  if(!thread||!runIsBusy(thread.liveRun))return;
-  const sendBtn=$('send-btn');
-  if(sendBtn) sendBtn.disabled=true;
+async function requestTaskAction(action, thread) {
+  const {id} = thread;
+  const key = actionKey(thread);
+  if (taskRequests.has(id) || actionKey(activeThread()) !== key) return;
+  const stopping = action === "stop" || action === "goal/stop";
+  const run = thread.liveRun;
+  const body = stopping ? {
+    clientRequestId: run?.clientRequestId, turnId: run?.turnId, attemptId: run?.attemptId,
+    acceptedAt: run?.acceptedAt, goalId: thread.goal?.id,
+  } : checkBody(thread, action);
+  if (!body) return;
+  taskRequests.add(id);
+  updateRunStatus();
   try {
-    const res=await api(`/api/threads/${encodeURIComponent(thread.id)}/stop`,{method:'POST'});
-    if(res.thread) replaceThread(res.thread);
-    renderThreads();
-    renderMessages();
-    showToast('已停止当前任务');
-  } catch(err) {
-    showToast(`停止失败: ${err.message}`);
+    if (action === "release" || action === "resume") {
+      if (!await confirmRelease(thread, action === "resume")) return;
+      if (actionKey(activeThread()) !== key) return showToast("任务已变化，请重新核对");
+    }
+    const path = stopping ? action + "?protocol=2" : "recover";
+    const response = await api(`/api/threads/${encodeURIComponent(id)}/${path}`, {
+      method: "POST", body: JSON.stringify(body),
+    });
+    if (response.thread?.id === id) {
+      replaceThread(response.thread);
+      rerenderThread(id);
+    }
+    if (id !== state.activeThreadId) return;
+    if (stopping) {
+      const message = stopMessage(response);
+      showToast(action === "goal/stop" && response.thread?.goal?.status === "stopped"
+        ? "已暂停目标自动推进 · " + message : message);
+    } else if (action === "check") {
+      const current = activeThread();
+      showToast(needsCheck(current?.liveRun) || current?.workflow?.detailPending ? "原任务结果仍待核对" : "已更新原任务状态");
+    } else {
+      showToast(action === "resume" ? "已提交恢复队列请求" : "已提交放行请求，原任务结果仍未知");
+    }
+  } catch (error) {
+    if (id !== state.activeThreadId) return;
+    showToast(error.status >= 400 && error.status < 500 ? error.message : "操作结果待核对，请勿重复提交");
+    void loadThreadDetail(id);
   } finally {
+    taskRequests.delete(id);
     updateRunStatus();
   }
+}
+
+async function stopActiveRun() {
+  const thread = activeThread();
+  if (!thread || !runIsBusy(thread.liveRun)) return;
+  return requestTaskAction(needsCheck(thread.liveRun) ? "check" : "stop", thread);
 }
 function threadFingerprint(thread) {
   return JSON.stringify(thread);
@@ -2939,6 +2992,15 @@ let useRecentEvents = true;
 let sseSource = null;
 let previouslyConnected = false;
 let sseConnected = false;
+
+const paint = createPaintQueue({
+  schedule: fn => requestAnimationFrame(fn),
+  cancel: id => cancelAnimationFrame(id),
+  render: ids => {
+    renderThreads();
+    if (ids.has(state.activeThreadId)) renderMessages();
+  },
+});
 
 function connectEventStream() {
   if (typeof EventSource === "undefined" || sseSource) return;
@@ -2952,7 +3014,7 @@ function connectEventStream() {
       sseConnected = true;
       if (previouslyConnected) {
         triggerThreadListSync(0);
-        if (state.activeThreadId && !threadDetailInFlight.has(state.activeThreadId + ":full") && !receipts.get(state.activeThreadId)) void loadThreadDetail(state.activeThreadId);
+        if (state.activeThreadId && !receipts.get(state.activeThreadId)) void loadThreadDetail(state.activeThreadId);
       }
       previouslyConnected = true;
       if (!receipts.get(state.activeThreadId)?.uncertain) clearTimeout(pollTimer);
@@ -2977,8 +3039,7 @@ function connectEventStream() {
         const before = existing ? threadFingerprint(existing) : "";
         const resolved = replaceThread(thread);
         if (resolved || before !== threadFingerprint(state.threads.find(t => t.id === thread.id))) {
-          renderThreads();
-          if (isActive) renderMessages();
+          paint(thread.id, !document.hidden && !resolved && progressOnly(existing, thread));
           garden.onThreadUpdated(thread);
         }
         if (isActive) updateRunStatus();
@@ -3024,7 +3085,7 @@ function watchThread(force = false) {
   const poll=async()=>{
     if(generation!==pollGeneration)return;
     try {
-      const needsFull = receipts.get(id) || expandedHistory.has(id);
+      const needsFull = receipts.get(id);
       const data=await api('/api/threads/'+encodeURIComponent(id)+(needsFull ? '' : '?tail=30'));const {thread}=data;
       if(generation!==pollGeneration)return;
       if (olderSnapshot(thread, activeThread())) {
@@ -3053,6 +3114,37 @@ function watchThread(force = false) {
 function selectedModelReady() {
   return state.providers.some(p => p.id === state.selectedProvider && p.models.includes(state.selectedModel));
 }
+function reviewTarget() {
+  return {threadId: state.activeThreadId || "", cwd: activeThread()?.worktreePath || "",
+    draft: $("composer-input").value, workspace: state.activeWorkspaceId, revision: composerRevision,
+    provider: state.selectedProvider, model: state.selectedModel, mode: state.composerMode,
+    quote: state.quotedTurn?.id, files: currentAttachments().map(a => a.id)};
+}
+
+async function verifyDraft(content, quote) {
+  const original = JSON.stringify(reviewTarget());
+  try {
+    if (quote) {
+      if (quote.threadId !== state.activeThreadId) throw new Error("请在原对话中重新引用");
+      const {selected} = await getSource(api,quote.threadId,quote.id,state.activeWorkspaceId);
+      if (state.quotedTurn !== quote || original !== JSON.stringify(reviewTarget())) throw new Error("对话或草稿已变化，请重新核对后发送");
+      if (quoteChanged(quote, selected)) {
+        showSource(quote.threadId,quote.id,{previous:quote});
+        return false;
+      }
+      if (!selected.sourceHash) throw new Error("原文版本缺失，请重新核对");
+      quote.sha256 = selected.sourceHash;
+    }
+    if (hasReview(content)) {
+      await verifyReview(content, reviewTarget, detail => window.dispatchEvent(new CustomEvent("zmy-verify-review",{detail})));
+    }
+    return true;
+  } catch(error) {
+    showToast(error.message);
+    return false;
+  }
+}
+
 async function sendMessage() {
   haptic(10);
   const input=$('composer-input');
@@ -3061,7 +3153,7 @@ async function sendMessage() {
   const rawDraft=input.value;
   const rawText=rawDraft.trim();
   const content=rawText||(attachments.length?'请查看上传的附件':'');
-  if(!content||submitting||receipts.get(state.activeThreadId))return;
+  if(!content||submitting||receipts.get(state.activeThreadId)||taskRequests.has(state.activeThreadId))return;
   if (!selectedModelReady()) {
     showToast("请等待模型目录加载并选择可用模型，草稿已保留");
     void refreshCatalog();
@@ -3073,6 +3165,7 @@ async function sendMessage() {
   const quote = state.quotedTurn;
   let pending;
   try {
+    if ((quote || hasReview(content)) && !await verifyDraft(content,quote)) return;
     if(!threadId){
       const created = await createThread({ activate: false });
       threadId = created.id;
@@ -3108,7 +3201,9 @@ async function sendMessage() {
     if (receipts.get(threadId) !== pending) return;
     if (receiptState(result.thread, requestId) === "unknown") throw new Error("缺少消息回执");
     replaceThread(result.thread);
-    if (result.queued && state.activeThreadId === threadId) {
+    if (result.queued && result.thread?.queueBlockReason && state.activeThreadId === threadId) {
+      showToast("已排队 · " + result.thread.queueBlockReason);
+    } else if (result.queued && state.activeThreadId === threadId) {
       const position = result.queueLength || 1;
       showToast(isMobileViewport()
         ? t("已排队 · 第 {position} 条", { position })
@@ -3121,6 +3216,10 @@ async function sendMessage() {
     else if (receipts.get(threadId) === pending) {
       if (error.status >= 400 && error.status < 500 && error.status !== 408) {
         receipts.finish(pending);
+        if (quote && !state.quotedTurn && state.activeThreadId === threadId) {
+          state.quotedTurn = quote;
+          renderQuoteBar();
+        }
         showToast('未提交：'+error.message);
       } else {
         pending.uncertain=true;
@@ -3147,7 +3246,7 @@ function renderGoalStatus(thread) {
     return;
   }
   // Skip identical rebuilds so SSE ticks don't steal focus from the stop button.
-  const renderKey = `${thread.id}|${g.status}|${g.round}|${g.maxRounds}|${g.text}`;
+  const renderKey = `${actionKey(thread)}|${g.id}|${g.status}|${g.round}|${g.maxRounds}|${g.text}`;
   if (bar.dataset.renderKey === renderKey && !bar.classList.contains("hidden")) return;
   bar.dataset.renderKey = renderKey;
   const hadFocus = bar.contains(document.activeElement);
@@ -3170,17 +3269,7 @@ function renderGoalStatus(thread) {
     stopBtn.type = "button";
     stopBtn.className = "goal-stop-btn";
     stopBtn.textContent = "暂停目标";
-    stopBtn.addEventListener("click", async () => {
-      try {
-        const res = await api(`/api/threads/${encodeURIComponent(thread.id)}/goal/stop`, { method: "POST" });
-        if (res.thread) replaceThread(res.thread);
-        renderThreads();
-        renderMessages();
-        showToast("已暂停目标自动推进");
-      } catch (err) {
-        showToast(`暂停失败: ${err.message}`);
-      }
-    });
+    stopBtn.addEventListener("click", () => requestTaskAction("goal/stop", thread));
     bar.appendChild(stopBtn);
     if (hadFocus) stopBtn.focus({ preventScroll: true });
   }
@@ -3235,6 +3324,7 @@ async function convertThreadToWorkflow(note) {
   if (!thread || thread.workflow) return;
   const input = $("composer-input");
   const extra = typeof note === "string" ? note : input.value.trim();
+  if (state.quotedTurn || hasReview(extra)) return showToast("批注和引用仅能发到原对话");
   if (typeof note !== "string") {
     const ok = window.confirm(t(`把当前对话交给 Hermes 工作流继续执行？\n\nHermes 会带上最近的对话内容重新规划，并把子任务分给多个模型。${extra ? "\n输入框里的内容会作为补充说明。" : ""}`));
     if (!ok) return;
@@ -3273,10 +3363,12 @@ function updateToWorkflowButton() {
 async function sendGoal() {
   const input = $("composer-input");
   const goalText = input.value.trim();
-  if (!goalText || submitting) return;
+  if (!goalText || submitting || taskRequests.has(state.activeThreadId)) return;
+  if (state.quotedTurn) return showToast("请切回普通模式发送引用，或先取消引用");
   submitting = true;
   updateRunStatus();
   try {
+    if (hasReview(goalText) && !await verifyDraft(goalText)) return;
     let threadId = state.activeThreadId;
     if (!threadId) {
       await createThread();
@@ -3316,7 +3408,7 @@ async function analyzeWorkflowPreview(text) {
   const preview = $("workflow-preview");
   if (!preview) return;
   const trimmed = text.trim();
-  if (!trimmed || state.composerMode !== "workflow") { preview.classList.add("hidden"); state.workflowPreview = null; return; }
+  if (!trimmed || state.quotedTurn || hasReview(trimmed) || state.composerMode !== "workflow") { preview.classList.add("hidden"); state.workflowPreview = null; return; }
   try {
     const res = await api("/api/workflows/analyze", { method: "POST", body: JSON.stringify({ task: trimmed }) });
     if (state.composerMode !== "workflow") return;
@@ -3337,11 +3429,13 @@ function debounceWorkflowPreview(text) {
 async function sendWorkflow() {
   const input = $("composer-input");
   const content = input.value.trim();
-  if (!content) return;
-  const sendBtn = $("send-btn");
-  sendBtn.disabled = true;
+  if (!content || submitting || taskRequests.has(state.activeThreadId)) return;
+  if (state.quotedTurn) return showToast("请切回普通模式发送引用，或先取消引用");
+  submitting = true;
+  updateRunStatus();
   const ws = activeWorkspace();
   try {
+    if (hasReview(content)) return showToast("批注和引用仅能发到原对话");
     const res = await api("/api/workflows", { method: "POST", body: JSON.stringify({ task: content, steps: state.workflowPreview || undefined, workspaceId: ws?.id }) });
     state.threads.unshift(res.thread);
     activateThread(res.thread.id);
@@ -3354,7 +3448,7 @@ async function sendWorkflow() {
     autoResizeComposer(); renderThreads(); renderProviderControls(); renderMessages();
     showToast(`Hermes 已接管任务，正在规划并执行…`);watchThread();
   } catch (err) { showToast(`工作流创建失败: ${err.message}`); }
-  finally { sendBtn.disabled = false; input.focus(); }
+  finally { submitting = false; updateRunStatus(); input.focus(); }
 }
 
 function openPalette({ restoreThreadId } = {}) {
@@ -3869,6 +3963,12 @@ function bindEvents() {
   };
   initToday({
     api, selectThread, threadId: () => state.activeThreadId,
+    showSource,
+    trialContext: () => ({
+      workspace:state.activeWorkspaceId, threads:state.threads,
+      empty:!!activeThread() && state.composerMode === "normal" && !$("composer-input").value &&
+        !state.quotedTurn && !currentAttachments().length,
+    }),
     insertDraft: insertIntoComposerDraft, closeMenu: closeMobileHeaderMenu,
     openInsights: (opener, onDismiss) => garden.openInsights(opener, onDismiss),
     prepareOpen: () => {
@@ -4345,6 +4445,7 @@ function bindStudioLazyLoader() {
   const openTab = async (tab) => {
     try {
       await ensureLoaded();
+      window.dispatchEvent(new CustomEvent("zmy-set-cwd", {detail: activeThread()?.worktreePath || ""}));
       window.dispatchEvent(new CustomEvent("zmy-open-tab", { detail: tab }));
     } catch (err) {
       showToast(`加载工具栏失败: ${err?.message || err}`);
@@ -4382,7 +4483,7 @@ function renderCompareGroupBar(thread = activeThread()) {
     bar.replaceChildren();
     return;
   }
-  const siblings = state.threads.filter((t) => t.compareGroupId === groupId && !t.archived);
+  const siblings = state.threads.filter((t) => t.workspaceId === thread.workspaceId && t.compareGroupId === groupId && !t.archived);
   if (siblings.length < 2) {
     bar.hidden = true;
     bar.replaceChildren();
@@ -4390,7 +4491,7 @@ function renderCompareGroupBar(thread = activeThread()) {
   }
   bar.hidden = false;
   const label = siblings.every(s => s.compareCwdVerifiedAt) ? "目录预检通过" : "目录未核实";
-  bar.innerHTML = `<span class="compare-group-label">⚡ ${label}</span>` + siblings.map((s) => {
+  bar.innerHTML = `<button type="button" class="compare-tab" data-compare-results>对比结果</button><span class="compare-group-label">⚡ ${label}</span>` + siblings.map((s) => {
     const active = s.id === thread.id;
     const status = classifyThreadStatus(s, state.unreadThreadIds);
     const statusIcon = ["running","checking"].includes(status) ? "⏳" : status === "verified" ? "✅" : isAttentionStatus(status) ? "⚠️" : status === "idle" ? "○" : "☑️";
@@ -4407,6 +4508,7 @@ async function runFanoutCompare() {
   const draft = String(input?.value || "").trim();
   const promptText = draft || window.prompt(t("输入要让 Claude 和 Codex 并行对比执行的任务："), "");
   if (!promptText || !promptText.trim()) return;
+  if (hasReview(promptText) || state.quotedTurn) return showToast("批注和引用仅能发到原对话");
   let submitted = false;
   try {
     comparing = true;
@@ -4510,32 +4612,77 @@ function bindWorkspaceEnhancements() {
   const compareBar = $("compare-group-bar");
   if (compareBar) {
     compareBar.addEventListener("click", (e) => {
+      if (e.target.closest("[data-compare-results]")) {
+        const thread = activeThread();
+        if (!thread?.compareGroupId) return;
+        const peers = state.threads.filter(t => t.workspaceId === thread.workspaceId && t.compareGroupId === thread.compareGroupId && !t.archived);
+        return showComparison(peers, row => STATUS_LABELS[classifyThreadStatus(row)], selectThread, showSource);
+      }
       const btn = e.target.closest("[data-compare-thread-id]");
       if (!btn) return;
       const tid = btn.dataset.compareThreadId;
       if (tid && tid !== state.activeThreadId) {
-        activateThread(tid);
-        renderThreads();
-        renderCompareGroupBar();
-        void loadThreadDetail(tid);
+        selectThread(tid);
       }
     });
   }
+  window.addEventListener("zmy-review-target", e => {
+    e.detail.threadId = state.activeThreadId || "";
+    e.detail.cwd = activeThread()?.worktreePath || "";
+  });
   window.addEventListener("zmy-send-to-composer", (e) => {
     const detail = e?.detail || {};
+    if (Object.hasOwn(detail,"threadId") && (detail.threadId !== (state.activeThreadId || "") || detail.cwd !== (activeThread()?.worktreePath || ""))) {
+      showToast("批注目标已变化，请重新打开代码变更");
+      return;
+    }
     const text = String(detail.text || "").trim();
     const input = $("composer-input");
-    if (!text || !input) return;
+    if (!text || !input || submitting) return;
     if (state.composerCollapsed) setComposerCollapsed(false, false);
-    input.value = input.value.trim() ? `${input.value.trim()}\n\n${text}` : text;
+    input.value = input.value.trim() ? `${input.value}\n\n${text}` : text;
+    hideSuggestBanner();
     saveCurrentDraft();
     autoResizeComposer();
     if (detail.autoFocus !== false) {
       input.focus();
       input.setSelectionRange(input.value.length, input.value.length);
     }
+    detail.accepted = true;
+    updateRunStatus();
     showToast("已将 Diff 行级批注填入输入框");
   });
+}
+
+function bindReaderPosition(chat) {
+  let anchor, thread, frame, intent = 0;
+  function record() {
+    frame = null;
+    thread = state.activeThreadId;
+    anchor = isChatAtBottom(chat) ? null : getChatScrollAnchor(chat);
+  }
+  function deferRecord() {
+    if (!frame) frame = requestAnimationFrame(record);
+  }
+  for (const event of ["touchstart","touchmove","wheel","pointerdown","keydown"]) {
+    chat.addEventListener(event, () => { intent++; anchor = null; }, {passive:true});
+  }
+  chat.addEventListener("scroll", deferRecord, {passive:true});
+  chat.addEventListener("click", event => {
+    const summary = event.target.closest("summary");
+    if (!summary) return;
+    const token = intent, current = state.activeThreadId;
+    const mark = {anchor:summary,offset:summary.getBoundingClientRect().top};
+    requestAnimationFrame(() => {
+      if (current === state.activeThreadId && intent === token && summary.isConnected) restoreChatScrollAnchor(chat,mark);
+      deferRecord();
+    });
+  }, true);
+  chat.addEventListener("load", event => {
+    if (!(event.target instanceof HTMLImageElement) || !anchor || state.activeThreadId !== thread || frame) return;
+    restoreChatScrollAnchor(chat,anchor);
+    deferRecord();
+  }, true);
 }
 
 async function init() {
@@ -4554,6 +4701,7 @@ async function init() {
       }
       previousHeight = height;
     }).observe(chatEl);
+    bindReaderPosition(chatEl);
     let touchStartY = null;
     chatEl.addEventListener("wheel", markUserScroll, { passive: true });
     chatEl.addEventListener("touchstart", (event) => {
@@ -4613,7 +4761,9 @@ async function init() {
     } else {
       window.setTimeout(saveCache, 50);
     }
-    statusEl.hidden = true;
+    // A cache banner overwrites the status DOM even when server and cache agree.
+    delete statusEl.dataset.renderKey;
+    updateRunStatus();
     watchThread();
     if (!isMobileViewport()) scheduleRecentThreadPrefetch();
     void refreshCatalog();
@@ -4771,11 +4921,21 @@ function renderQuoteBar() {
   `;
   bar.querySelector(".composer-quote-meta").textContent = `引用 · ${state.quotedTurn.roleLabel || state.quotedTurn.role}`;
   bar.querySelector(".composer-quote-preview").textContent = state.quotedTurn.preview;
+  const preview = document.createElement("button");
+  preview.type = "button";
+  preview.className = "garden-btn is-link";
+  preview.textContent = `交接预览 · ${state.quotedTurn.content.length} 字`;
+  preview.addEventListener("click", () => showHandoff(api,state.activeThreadId,state.selectedProvider,state.selectedModel,state.quotedTurn));
+  bar.insertBefore(preview,bar.lastElementChild);
   bar.querySelector(".composer-quote-clear").addEventListener("click", clearQuotedTurn);
 }
 
 function setQuotedTurn(turn, roleLabel) {
+  if (!turn.content?.trim() || turn.content.length > 60000) return showToast("请选择 60,000 字以内的原文");
+  if (state.composerMode !== "normal") setComposerMode("normal");
+  hideSuggestBanner();
   state.quotedTurn = {
+    sha256: turn.sourceHash, threadId: state.activeThreadId,
     id: turn.id,
     role: turn.role,
     roleLabel,
@@ -4797,7 +4957,8 @@ function clearQuotedTurn() {
 
 function buildQuoteRefEl(quoted) {
   if (!quoted) return null;
-  const ref = document.createElement("div");
+  const ref = document.createElement(quoted.id ? "button" : "div");
+  if (quoted.id) ref.type = "button";
   ref.className = "msg-quote-ref";
   ref.dataset.tooltip = "点击定位到原消息";
   ref.innerHTML = `
@@ -4807,9 +4968,25 @@ function buildQuoteRefEl(quoted) {
   ref.querySelector(".msg-quote-ref-meta").textContent = `引用 · ${quoted.roleLabel || quoted.role || "历史消息"}`;
   ref.querySelector(".msg-quote-ref-text").textContent = quoted.preview || "";
   if (quoted.id) {
-    ref.addEventListener("click", () => {
+    ref.addEventListener("click", async () => {
       const target = document.querySelector(`.msg-card[data-turn-id="${CSS.escape(quoted.id)}"]`);
-      if (!target) return;
+      if (!target) return showSource(state.activeThreadId,quoted.id,{previous:quoted});
+      const local = threadTurns(activeThread()).find(t => t.id === quoted.id);
+      const id = state.activeThreadId;
+      if (!local || quoteChanged(quoted,local)) return showSource(id,quoted.id,{previous:quoted});
+      if (quoted.sha256 && !local.sourceHash) {
+        try {
+          const {selected} = await getSource(api,id,quoted.id,state.activeWorkspaceId);
+          if (state.activeThreadId !== id || !ref.isConnected) return;
+          if (quoteChanged(quoted,selected) || selected.content !== local.content || !target.isConnected) {
+            return showSource(id,quoted.id,{previous:quoted});
+          }
+        } catch (error) {
+          if (id === state.activeThreadId) showToast(error.message);
+          return;
+        }
+      }
+      markUserScroll();
       target.scrollIntoView({ behavior: "smooth", block: "center" });
       target.classList.add("quote-highlight");
       setTimeout(() => target.classList.remove("quote-highlight"), 1400);
@@ -5152,7 +5329,7 @@ function hideSuggestBanner() {
     clearTimeout(suggestTimer);
     const reqSeq = ++suggestSeq;
     hideSuggestBanner();
-    if (text.length < 80 || mode === "workflow" ||
+    if (text.length < 80 || mode === "workflow" || hasReview(text) || state.quotedTurn ||
         (key === dismissedKey && text === dismissedText)) return;
     suggestTimer = setTimeout(async () => {
       try {
@@ -5177,6 +5354,8 @@ function hideSuggestBanner() {
         btnUse.style.cssText = "padding:2px 8px;border-radius:6px;border:none;background:#2563eb;color:#fff;cursor:pointer;font-size:12px;";
         btnUse.addEventListener("click", async () => {
           hideSuggestBanner();
+          if (key !== currentDraftKey() || submitting || state.quotedTurn || mode !== state.composerMode ||
+              text !== ev.target.value.trim() || reqSeq !== suggestSeq) return;
           try {
             const created = await api("/api/workflows", {
               method: "POST",
