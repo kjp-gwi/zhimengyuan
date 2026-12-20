@@ -68,7 +68,24 @@ test("buildSnippet collapses whitespace and adds ellipsis when truncated", () =>
   assert.ok(snip.includes("KEYWORD"));
 });
 
-test("mobile home never opens a cached conversation and valid links win on both layouts", async () => {
+test("mobile ignores saved chat URLs and consumes a Feishu card link once per opening", async () => {
+  const { buildFeishuCard } = await import("../lib/feishu.mjs");
+  const { consumeThreadLink } = await import("../public/js/api.js");
+  const home = "https://example.org/chat/";
+  const saved = home + "?thread=old&view=all#top";
+  assert.deepEqual(consumeThreadLink(saved, true), { requested: null, cleanUrl: home + "?view=all#top" });
+  assert.deepEqual(consumeThreadLink(saved, false), { requested: "old", cleanUrl: saved });
+
+  const id = "chat+1&2";
+  const card = buildFeishuCard({ id }, "single", "", home.slice(0, -1));
+  const link = card.card.elements.find(el => el.tag === "action").actions[0].url;
+  const opened = consumeThreadLink(link, true);
+  assert.deepEqual(opened, { requested: id, cleanUrl: home });
+  assert.equal(consumeThreadLink(opened.cleanUrl, true).requested, null);
+  assert.equal(consumeThreadLink(link, false).requested, id);
+});
+
+test("mobile starts unselected unless a valid conversation was requested", async () => {
   const { initialThreadId } = await import("../public/js/thread-utils.js");
   const threads = [
     { id: "old", workspaceId: "w", updatedAt: "2026-01-01" },
