@@ -79,10 +79,14 @@ test("mobile ignores saved chat URLs and consumes a Feishu card link once per op
   const id = "chat+1&2";
   const card = buildFeishuCard({ id }, "single", "", home.slice(0, -1));
   const link = card.card.elements.find(el => el.tag === "action").actions[0].url;
+  // The sign-in redirect nests the target in ?next= and can split on a second parameter.
+  assert.equal(new URL(link).searchParams.size, 1);
   const opened = consumeThreadLink(link, true);
   assert.deepEqual(opened, { requested: id, cleanUrl: home });
   assert.equal(consumeThreadLink(opened.cleanUrl, true).requested, null);
-  assert.equal(consumeThreadLink(link, false).requested, id);
+  const desktop = consumeThreadLink(link, false);
+  assert.equal(desktop.requested, id);
+  assert.equal(new URL(desktop.cleanUrl).searchParams.get("thread"), id);
 });
 
 test("mobile starts unselected unless a valid conversation was requested", async () => {
