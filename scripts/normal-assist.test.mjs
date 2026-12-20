@@ -114,3 +114,22 @@ test("mixed catalogues, aliases and missing options never route across vendors o
   assert.equal(assistantChoices(mixed,"agy","gemini-helium").size,0);
   assert.equal(assistantChoices(mixed,"other","default").size,0);
 });
+
+test("summary stages report child progress without publishing drafts or replacing the lead", async () => {
+  const thread = primary(), snapshots = [];
+  await prepareAssistance(thread,text,catalog,()=>snapshots.push(structuredClone(thread.liveRun)),undefined,
+    async ({liveRun:child},prompt,provider,model,effort,sync)=>{
+      Object.assign(child,{status:"running",turnId:"child",waitingForSlot:true,items:[{type:"agentMessage",text:"hidden draft"}]});
+      sync();
+      child.waitingForSlot=false;
+      child.connectionError="hidden diagnostics";
+      sync();
+      child.connectionError=null;
+      sync();
+      child.status="completed";
+      child.items[0].text='{"roles":[]}';
+    });
+  assert.deepEqual(snapshots.map(r=>r.stages[0].phase),["starting","queued","syncing","running",undefined]);
+  assert(snapshots.every(r=>r.status==="starting" && !r.turnId && !JSON.stringify(r).includes("hidden")));
+  assert.equal(thread.liveRun.stages[0].status,"completed");
+});

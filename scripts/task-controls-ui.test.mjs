@@ -141,3 +141,37 @@ test("timing evidence preserves missing observations separately from observed ze
   assert.match(data.state,/待核对/);
   assert.match(data.durations,/排队 0 ms.*首次进度 1.0 s.*交付核验 —/);
 });
+
+test("progress follows delegation, handoff and the lead without confusing receipts",async()=>{
+  const {runProgress}=await import("../public/js/task-controls.js");
+  const stage={label:"复杂决策",model:"gemini-4-carbon",status:"running"};
+  const run={status:"starting",stages:[{label:"主模型分工",status:"completed"},stage]};
+  const view=()=>runProgress({liveRun:run,activeModel:"gemini-4-neon"});
+  assert.equal(view().label,"复杂决策 · 执行中");
+  assert.match(view().detail,/gemini-4-carbon/);
+  assert.match(view().hint,/主模型分工 · 已完成/);
+  stage.phase="queued";
+  assert(view().queued);
+  assert.match(view().label,/等待执行/);
+  stage.phase="syncing";
+  assert.match(view().label,/同步/);
+  delete stage.phase;
+  stage.status="completed";
+  assert.match(view().label,/主模型/);
+  assert.doesNotMatch(view().detail,/执行中|主模型执行/);
+  Object.assign(run,{turnId:"lead",status:"running"});
+  assert.match(view().detail,/主模型执行 · gemini-4-neon/);
+  assert.equal(view().label,"执行中");
+});
+
+test("stopped, uncertain and terminal runs never advertise pending steps",async()=>{
+  const {runProgress}=await import("../public/js/task-controls.js");
+  for (const [status,label] of Object.entries({paused:"已暂停",waiting:"等待输入",failed:"失败",completed:"已完成",interrupted:"已中断",unknown:"结果待核对"})) {
+    const v=runProgress({liveRun:{status,waitingForSlot:true}});
+    assert(v.label.includes(label));
+    assert(!v.queued && !v.hint.includes("等待执行器"));
+  }
+  const run={status:"starting",stages:[{status:"running",phase:"queued"}],stopRequestedAt:"now"};
+  assert.equal(runProgress({liveRun:run}).label,"结果待核对");
+  assert.equal(runProgress({liveRun:{status:"starting"}}).label,"正在连接执行器");
+});
