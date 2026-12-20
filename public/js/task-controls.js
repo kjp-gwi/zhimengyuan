@@ -115,6 +115,52 @@ export function executionSummary(metrics) {
     (Number.isFinite(ms) && ms >= 0 ? (ms >= 1000 ? (ms/1000).toFixed(1) + " s" : ms + " ms") : "—")).join(" · ")};
 }
 
+const stageLabels = {completed:"已完成", unused:"未采用", failed:"失败", interrupted:"已中断", unknown:"待核对"};
+const queueHint = "执行位置可用后会自动开始，无需重复发送。";
+const syncHint = "状态同步暂时中断，正在重新连接；任务不会重复提交";
+const joinStatus = (...parts) => parts.filter(Boolean).join(" · ");
+
+// The lead stays "starting" throughout delegation. Only its active stage
+// can report the assistant's state. A stale stage must never mask a stop.
+export function runProgress(thread) {
+  const run = thread.liveRun;
+  const {status, stages} = run;
+  const fixed = (label, detail = label) => ({label, detail, hint:detail, queued:false, active:false});
+  if (needsCheck(run)) return fixed("结果待核对");
+  if (run.deliveryCheck || run.checkingDelivery) return fixed("核验中");
+  if (status === "paused") return fixed("已暂停");
+  if (status === "waiting") return fixed("等待输入");
+  if (status === "completed") return fixed("工作步骤 · 已完成", "本轮已结束（未验收）");
+  if (status === "failed") return fixed("工作步骤 · 失败", run.startRejected ? "任务未启动" : "执行失败");
+  if (status === "interrupted") return fixed("工作步骤 · 已中断", "已中断");
+  if (!["starting","running","inProgress"].includes(status)) return fixed("正在核对任务状态");
+
+  const last = stages?.at(-1);
+  const stage = status === "starting" && !run.turnId && last?.status === "running" ? last : null;
+  const phase = stage && (stage.phase || run.assistantRun?.status);
+  const syncing = run.connectionError || phase === "syncing";
+  const queued = !syncing && !!(run.waitingForSlot || stage?.phase === "queued");
+  const history = stages?.filter(s => stageLabels[s.status]).map(s => joinStatus(s.label, stageLabels[s.status])) || [];
+  const progress = (label, detail, hint) => ({
+    label, detail, hint:[...history,hint].filter(Boolean).join("  /  "), queued, active:true,
+    stage:stage?.label, stageStartedAt:stage?.startedAt
+  });
+  if (syncing) return progress(joinStatus(stage?.label,"正在同步状态"),syncHint,syncHint);
+  if (queued) return progress(joinStatus(stage?.label,"等待执行"),joinStatus(stage?.label,stage?.model,"等待执行"),queueHint);
+  if (stage) {
+    const state = phase === "starting" ? "正在启动" : "执行中";
+    const detail = joinStatus(stage.label,stage.model,state);
+    return progress(joinStatus(stage.label,state),detail,detail);
+  }
+  if (status === "starting") {
+    if (last && run.assistantRun) return progress("正在汇总分工结果","正在汇总分工结果","");
+    if (last) return progress("正在启动主模型",joinStatus("正在启动主模型",thread.activeModel),"正在启动主模型");
+    if (stages && !run.submittedAt) return progress("准备自动分工","准备自动分工","准备自动分工");
+    return progress("正在连接执行器","","已发送，正在连接执行器…");
+  }
+  return progress("执行中",last ? joinStatus("主模型执行",thread.activeModel) : "","等待执行器返回步骤…");
+}
+
 export function executionDetails(turn) {
   const details = document.createElement("details");
   details.className = "source-execution";
@@ -125,10 +171,9 @@ export function executionDetails(turn) {
   ids.dataset.i18nIgnore = "";
   ids.textContent = [turn.clientRequestId,turn.execution.attemptId].filter(Boolean).join(" · ");
   details.append(summary,durations);
-  const labels = {completed:"已完成", unused:"未采用", failed:"失败", interrupted:"已中断", unknown:"待核对"};
   for (const stage of turn.execution.stages || []) {
     const line = document.createElement("div");
-    line.textContent = [stage.label, stage.model, labels[stage.status] || "待核对"].join(" · ");
+    line.textContent = [stage.label, stage.model, stageLabels[stage.status] || "待核对"].join(" · ");
     details.append(line);
   }
   details.append(ids);
