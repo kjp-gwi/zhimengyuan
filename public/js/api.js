@@ -52,10 +52,11 @@ export function readBootstrapCache() {
 export function consumeThreadLink(href, mobile) {
   const url = new URL(href);
   const params = url.searchParams;
-  const card = params.get("from") === "feishu";
-  const requested = !mobile || card ? params.get("thread") : null;
-  if (card) params.delete("from");
+  const cardId = params.get("feishuThread");
+  const requested = cardId || (mobile ? null : params.get("thread"));
+  if (params.has("feishuThread")) params.delete("feishuThread");
   if (mobile && params.has("thread")) params.delete("thread");
+  if (!mobile && cardId) params.set("thread", cardId);
   return { requested, cleanUrl: url.href };
 }
 
