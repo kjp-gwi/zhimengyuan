@@ -1,7 +1,7 @@
 import { progressOnly, createPaintQueue } from "./js/paint.js";
 import {hasReview, verifyReview} from "./js/review-gate.js";
 import {createSourceReader, getSource, quoteChanged, showHandoff, showComparison} from "./js/source-reader.js";
-import { actionKey, executionDetails, addTaskActions, checkBody, confirmRelease, needsCheck, stopMessage, taskNotice } from "./js/task-controls.js";
+import { runProgress, actionKey, executionDetails, addTaskActions, checkBody, confirmRelease, needsCheck, stopMessage, taskNotice } from "./js/task-controls.js";
 import { recoveryKey, recoveryText, acceptsRecovery, canRefillRecovery } from "./js/recovery.js";
 import { createWindowReader } from "./js/event-window.js";
 import { createReceipts, draftUnchanged, receiptState } from "./js/submission-receipts.js";
@@ -717,7 +717,8 @@ function renderThreads() {
     const providerKey = ["claude", "codex"].includes(activeProv) ? activeProv : "agy";
     const completedTime = formatTime(lastTaskCompletedAt(thread));
     const actionsKey = isArchived ? "archived" : thread.pinned ? "pinned" : "normal";
-    const metaLeftText = `${isArchived ? "已归档 · " : thread.pinned ? "置顶 · " : ""}${providerShortLabel(activeProv)} · ${threadTurnCount(thread)} 条`;
+    const progress = isRunning ? runProgress(thread) : null;
+    const metaLeftText = `${isArchived ? "已归档 · " : thread.pinned ? "置顶 · " : ""}${progress?.stage || providerShortLabel(activeProv)} · ${threadTurnCount(thread)} 条`;
 
     let item = existingItems.get(thread.id);
     if (!item) {
@@ -915,7 +916,7 @@ function renderThreads() {
     }
 
     // Delivery / review state tag — distinguishes 单轮结束 from 验收通过 at a glance.
-    const tagStatus = !needsCheck(thread.liveRun) && waitingForSlot(thread.liveRun) ? "queued" : ["review", "rejected", "verified", "confirmed", "interrupted", "unknown", "paused", "checking", "waiting", "failed"].includes(listStatus) ? listStatus : "";
+    const tagStatus = progress?.queued ? "queued" : ["review", "rejected", "verified", "confirmed", "interrupted", "unknown", "paused", "checking", "waiting", "failed"].includes(listStatus) ? listStatus : "";
     let stateTag = item.querySelector(".thread-state-tag");
     if (tagStatus) {
       if (!stateTag) {
@@ -1876,10 +1877,6 @@ function setRunText(element, text) {
   if (element.textContent !== text) element.textContent = text;
 }
 
-function waitingForSlot(run) {
-  return run?.status === "running" && run.waitingForSlot;
-}
-
 function renderRunProgress(thread) {
   const run = thread.liveRun;
   if (!run) {
@@ -1913,27 +1910,27 @@ function renderRunProgress(thread) {
     renderedRunPanel.openKey = openKey;
     panel.open = expandedRunPanels.get(openKey) ?? (busy && !isMobileViewport());
   }
-  const statusTag = needsCheck(run) ? "" : busy ? "" : run.status === "completed" ? "已完成" : run.status === "failed" ? "失败" : "已中断";
+  const progress = runProgress(thread);
   const steeredCount = Array.isArray(run.steeredItems) ? run.steeredItems.length : 0;
   const elapsedSec = run.startedAt ? Math.max(0, Math.floor((Date.now() - Date.parse(run.startedAt)) / 1000)) : null;
-  const elapsedText = busy && elapsedSec !== null ? ` · ${elapsedSec}s` : "";
+  const elapsedText = progress.active && Number.isFinite(elapsedSec) ? ` · ${elapsedSec}s` : "";
   const [, dot, label] = summary.firstElementChild.children;
-  dot.className = `cc-dot ${busy ? "running" : run.status === "failed" ? "failed" : "done"}`;
+  dot.className = `cc-dot ${progress.active ? "running" : run.status === "completed" && !needsCheck(run) ? "done" : "failed"}`;
   setRunText(label, [
-    needsCheck(run) ? "结果待核对" : waitingForSlot(run) ? "等待执行" : run.status === "starting" ? "正在连接执行器" : busy ? "执行中" : "工作步骤",
+    progress.label,
     items.length ? ` · ${items.length} 步` : "",
     elapsedText,
     steeredCount ? ` · ⚡已合并 ${steeredCount} 条引导` : "",
-    statusTag ? ` · ${statusTag}` : "",
   ].join(""));
   reconcileChildren(panel, [summary, items.length ? timeline : hint]);
-  setRunText(hint, waitingForSlot(run) ? "执行位置可用后会自动开始，无需重复发送。" : run.status === "starting" ? "已发送，正在连接执行器…" : "等待执行器返回步骤…");
+  const start = progress.stageStartedAt ? " · " + formatTime(progress.stageStartedAt) + " 启动" : "";
+  setRunText(hint, progress.hint + start);
 
   // Keep visible steps attached across polls so the browser can anchor the reader's scroll.
   const nextSteps = new Map();
   items.forEach((item, index) => {
     const key = item.id || `${item.type}:${index}`;
-    const step = renderRunStep(item, steps.get(key), `${runKey}:${key}`);
+    const step = renderRunStep(item, steps.get(key), `${runKey}:${key}`, progress.active);
     step.element.dataset.stepKey = key;
     nextSteps.set(key, step);
   });
@@ -1947,7 +1944,7 @@ const runStepNames = {
   mcpToolCall: "MCP", webSearch: "Search", plan: "Plan",
 };
 
-function renderRunStep(item, previous, key) {
+function renderRunStep(item, previous, key, active) {
   if (item.type === "agentMessage") {
     const element = previous?.element.tagName === "P" ? previous.element : document.createElement("p");
     element.className = "run-commentary";
@@ -1955,7 +1952,8 @@ function renderRunStep(item, previous, key) {
     return { element };
   }
 
-  const done = item.status === "completed" || item.status === "failed";
+  const result = {completed:"已完成",failed:"失败",interrupted:"已中断",cancelled:"已中断",unknown:"结果待核对"}[item.status] || (!active && "结果待核对");
+  const done = !!result;
   const openKey = done ? `${key}:done` : key;
   if (previous?.element.tagName !== "DETAILS") {
     const element = document.createElement("details");
@@ -1975,9 +1973,9 @@ function renderRunStep(item, previous, key) {
     previous.element.open = expandedSteps.get(openKey) ?? !done;
   }
   const [dot, badge, command] = previous.summary.children;
-  dot.className = `cc-dot ${item.status === "completed" ? "done" : item.status === "failed" ? "failed" : "running"}`;
+  dot.className = `cc-dot ${item.status === "completed" ? "done" : done ? "failed" : "running"}`;
   setRunText(badge, runStepNames[item.type] || item.type);
-  setRunText(command, item.command ? item.command.slice(0, 160) : item.title || (done ? "已完成" : "执行中…"));
+  setRunText(command, item.command ? item.command.slice(0, 160) : item.title || result || "执行中…");
 
   const text = [
     item.output,
@@ -2804,21 +2802,17 @@ function updateRunStatus() {
   let text=submitting?'正在准备发送，尚未确认送达…':'';
   if(pendingSubmission && pendingSubmission.threadId===thread?.id)text=pendingSubmission.uncertain?'正在核对消息和排队任务，请勿重复发送':'正在发送，尚未确认送达…';
   else if(run) {
-    const labels={paused:STATUS_LABELS.paused,waiting:STATUS_LABELS.waiting,starting:'',running:waitingForSlot(run)?'Claude 排队中，空闲后自动开始':'',unknown:'连接暂时中断 · 结果待核对',completed:'本轮已结束（未验收）',failed:'执行失败',interrupted:'已中断'};
-    text=run.connectionError?'状态同步暂时中断，正在重新连接；任务不会重复提交':(run.status in labels?labels[run.status]:'正在核对任务状态');
-    if (run.stages?.length && !run.connectionError && ["starting","running"].includes(run.status)) {
-      const stage = run.stages.at(-1);
-      text = stage.status === "running" ? [stage.label, stage.model, text].filter(Boolean).join(" · ")
-        : ["主模型执行", thread.activeModel, text].filter(Boolean).join(" · ");
-    }
-    if (run.deliveryCheck || run.checkingDelivery) text = STATUS_LABELS.checking;
+    text=runProgress(thread).detail;
     if(run.error)text+=' · '+formatRunError(run.error);
     if(thread?.id && ['starting','running','completed','failed','interrupted','unknown'].includes(run.status)) text+=' · 对话 '+thread.id;
     if(run.turnId && (text || ['starting','running','completed'].includes(run.status)))text+=' · 任务 '+run.turnId.slice(-12);
     text=text.replace(/^ · /,'');
   }
   const notice = taskNotice(thread, formatDateTime);
-  if (notice && !pendingSubmission) text = notice;
+  if (notice && !pendingSubmission) {
+    text = thread.queueBlockReason === "等待上一条任务结束" && !needsCheck(run) && text
+      ? [text,notice].join(" · ") : notice;
+  }
   const expected = !notice && !submitting && !pendingSubmission && recoveryKey(thread);
   const canRecover = Boolean(expected);
   const canUnlockPending=Boolean(pendingSubmission?.uncertain && pendingSubmission.threadId===thread?.id);
