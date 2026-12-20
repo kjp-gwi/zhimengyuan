@@ -34,14 +34,33 @@ test("restart dispatches only unclaimed v2 work, replay and stale cancellation c
   const dir = mkdtempSync(join(tmpdir(),"dispatch-"));
   const file = join(dir,"store.sqlite");
   const now = new Date().toISOString();
-  const rows = ["ready","legacy","changed","missing","cancelLost","conflict","paused","race"].map(id=>{
+  const rows = ["ready","legacy","changed","missing","cancelLost","conflict","paused","race","blocked","prior","again","early"].map(id=>{
     const active = id === "cancelLost" || id === "missing" || id === "paused";
     const row = {id,workspaceId:"w",title:id,activeProvider:"claude",activeModel:"sample",
       nativeSessions:{claude:id},updatedAt:now,createdAt:now,
       turns:Array.from({length:60},(_,i)=>({role:"user",id:String(i),content:"row "+i,createdAt:now})),
       liveRun:{threadId:id,status:id==="paused"?"paused":active?"starting":"completed",items:[],
         attemptId:"id-"+id,clientRequestId:"a",provider:"claude",acceptedAt:now,finalizedFor:"a"},
-      queuedTurns:["conflict","race"].includes(id)?[]:[{id:"next",protocol:id==="legacy"?1:2,clientRequestId:"b",content:"go",model:"sample",provider:"claude"}]};
+      queuedTurns:["conflict","race","blocked","prior","again","early"].includes(id)?[]:[{id:"next",protocol:id==="legacy"?1:2,clientRequestId:"b",content:"go",model:"sample",provider:"claude"}]};
+    if (id==="prior" || id==="again") {
+      row.liveRun=null;
+      row.releasedAttempts=["lost","denied"].map((key,i)=>({
+        clientRequestId:key,attemptId:key,provider:"claude",workspaceId:"w",threadId:id,
+        status:"unknown",submittedAt:now,releasedAt:now,
+        ...(i ? {error:"This conversation already has an unfinished or unknown task"} : {turnId:"lost-turn"})
+      }));
+      for(const {attemptId} of row.releasedAttempts) row.turns.push({
+        role:"user",id:attemptId,clientRequestId:attemptId,content:"never-replay-"+attemptId,
+        execution:{status:"unknown",reason:"unknown",attemptId}
+      });
+    }
+    if (id==="early") row.nativeSessions={};
+    if (id==="again") {
+      row.liveRun={...row.releasedAttempts[1],clientRequestId:"latest",attemptId:"latest",
+        submittedAt:now,outcomeUnknown:true,error:"AGY conversation has an unfinished or unknown task"};
+      delete row.liveRun.releasedAt;
+      row.turns.push({role:"user",id:"latest",clientRequestId:"latest",content:"latest"});
+    }
     if (id==="changed") {
       row.queuedTurns[0].quotedTurn={id:"6",sha256:"old-content"};
       Object.assign(row.liveRun,{status:"running",provider:"codex",turnId:"changed-turn"});
@@ -57,6 +76,8 @@ test("restart dispatches only unclaimed v2 work, replay and stale cancellation c
   const row=id=>JSON.parse(db.prepare("SELECT body FROM records WHERE key=?").get("t:"+id).body);
   const calls=[];
   let ended=false;
+  const starting = Promise.withResolvers();
+  const proceed = Promise.withResolvers();
   const upstream=createServer(async(req,res)=>{
     if(req.url!=="/api/rpc")return res.end('{"runs":[]}');
     let raw="";
@@ -66,7 +87,16 @@ test("restart dispatches only unclaimed v2 work, replay and stale cancellation c
     let result={};
     if(method.endsWith("model/list"))result={data:[{id:"sample",isDefault:true}]};
     if(method.endsWith("attempt/read"))result={attemptId:p.attemptId,threadId:p.threadId,turnId:"found"};
+    if(method.endsWith("thread/start")){
+      if(count("fresh")){
+        starting.resolve();
+        await proceed.promise;
+        result={thread:{id:"before-send"}};
+      }else result={thread:{id:"fresh"}};
+    }
     if(method.endsWith("turn/start")){
+      if(p.threadId==="blocked")return res.end(JSON.stringify({type:"rpc/error",code:"codex_error",
+        error:"This conversation already has an unfinished or unknown task"}));
       if(p.threadId==="conflict"){res.writeHead(409);return res.end('{"error":"unfinished or unknown task"}');}
       result={turn:{id:p.threadId+"-turn"}};
     }
@@ -130,6 +160,48 @@ test("restart dispatches only unclaimed v2 work, replay and stale cancellation c
   assert.equal(row("conflict").liveRun,null);
   assert.equal(count("conflict"),1);
   assert.equal(calls.filter(c=>c.method.endsWith("thread/start")).length,0);
+  assert.equal(row("conflict").nativeSessions.claude,undefined);
+  assert.equal((await api("blocked/turns",submit)).http,202);
+  await until(()=>["failed","unknown"].includes(row("blocked").liveRun.status));
+  const rejected=row("blocked");
+  assert.equal(rejected.liveRun.status,"failed");
+  assert.equal(rejected.liveRun.startRejected,true);
+  assert.equal(rejected.turns.at(-1).execution.reason,"startRejected");
+  assert.equal(count("blocked","attempt/read"),0);
+  assert.equal((await api("blocked/turns",submit)).replayed,true);
+  assert.equal(count("blocked"),1);
+  assert.equal((await api("prior/turns",submit)).http,202);
+  await until(()=>count("fresh")===1);
+  assert.equal(count("prior"),0);
+  assert.equal(row("prior").releasedAttempts[0].status,"unknown");
+  assert.equal(row("prior").turns.at(-3).execution.reason,"unknown");
+  assert.equal(row("prior").turns.at(-2).execution.reason,"startRejected");
+  const sent=calls.find(c=>c.threadId==="fresh"&&c.method.endsWith("turn/start")).input[0].text;
+  assert.match(sent,/row 59/);
+  assert.doesNotMatch(sent,/never-replay/);
+  assert.equal(row("prior").nativeSessions.claude,"fresh");
+  const again=row("again");
+  assert.equal(again.liveRun.status,"failed");
+  assert.equal(again.liveRun.outcomeUnknown,false);
+  assert.equal(again.liveRun.startRejected,true);
+  assert.equal(again.nativeSessions.claude,undefined);
+  assert.equal(again.turns.at(-1).execution.reason,"startRejected");
+  assert.equal(count("again"),0);
+  assert.equal(count("again","attempt/read"),0);
+  assert.equal((await api("blocked/turns",{...submit,clientRequestId:"d"})).queued,true);
+  const held=row("blocked");
+  assert.equal(held.dispatchPending,false);
+  assert.match(held.queueBlockReason,/手动确认/);
+  assert.equal(count("blocked"),1);
+  assert.equal((await api("early/turns",submit)).http,202);
+  await Promise.race([starting.promise,sleep(3000,undefined,{ref:false})]);
+  const early=row("early").liveRun;
+  const pending=await api("early/stop?protocol=2",{attemptId:early.attemptId});
+  proceed.resolve();
+  assert.equal(pending.pending,true);
+  await until(()=>row("early").liveRun.status==="interrupted");
+  assert.equal(count("before-send"),0);
+  assert.equal(row("early").turns.at(-1).execution.reason,"stopRequested");
   const results=await Promise.all([api("race/turns",submit),api("race/turns",submit)]);
   assert.equal(results.filter(x=>x.replayed).length,1);
   await until(()=>row("race").liveRun.status==="running");

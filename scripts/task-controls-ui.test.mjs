@@ -175,3 +175,13 @@ test("stopped, uncertain and terminal runs never advertise pending steps",async(
   assert.equal(runProgress({liveRun:run}).label,"结果待核对");
   assert.equal(runProgress({liveRun:{status:"starting"}}).label,"正在连接执行器");
 });
+
+test("an explicit refusal is distinct from a missing result and holds queued instructions",async()=>{
+  const {runProgress}=await import("../public/js/task-controls.js");
+  const thread={liveRun:{status:"failed",startRejected:true,attemptId:"a"},
+    queueBlockReason:"任务未启动，后续队列等待手动确认",queuedTurns:[{id:"q"}]};
+  assert.equal(runProgress(thread).label,"任务未启动");
+  assert.equal(executionSummary({status:"failed",reason:"startRejected"}).state,"任务未启动");
+  assert.equal(checkBody(thread,"resume").resumeQueueId,"q");
+  assert.equal(checkBody(thread,"release"),null);
+});
