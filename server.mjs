@@ -1,6 +1,6 @@
 import { shouldAssist, prepareAssistance, observeAssistant, applyObservation } from "./lib/normal-assist.mjs";
 import { activeSnapshot } from "./lib/active-snapshot.mjs";
-import { uncertain, settled, blockReason, recordState, nextCheck } from "./lib/execution-state.mjs";
+import { uncertain, settled, blockReason, recordState, nextCheck, detachReleasedSession, repairReleasedStarts } from "./lib/execution-state.mjs";
 import { recoveryKey } from "./public/js/recovery.js";
 import { isDeepStrictEqual } from "node:util";
 import { replyGroups, reconcileReplies } from "./lib/queued-replies.mjs";
@@ -504,7 +504,9 @@ function launchThreadTurn(thread, item, claimStore) {
       const run = thread.liveRun;
       const rejected = !run.turnId && (!run.submittedAt || error?.definitive === true) && !uncertain({error: failMsg});
       if (rejected) {
-        run.startRejected = true;
+        if (error?.stoppedBeforeStart) run.status = "interrupted";
+        else run.startRejected = true;
+        if (error?.admissionBlocked) run.admissionBlocked = true;
         delete run.threadId;
       }
       if (!terminal(run.status)) run.status = rejected ? "failed" : "unknown";
@@ -714,6 +716,10 @@ function cleanupStaleLiveRunsOnBoot() {
   const store = readStore();
   let changed = false;
   for (const thread of store.threads) {
+    if (repairReleasedStarts(thread)) {
+      recordState(thread);
+      changed = true;
+    }
     const run = thread.liveRun;
     if (!run || settled(run) || run.status === "paused" || run.hermesRunId) continue;
     // The child receipt is persisted before submitting any stage. No binding
@@ -2269,12 +2275,15 @@ export function createServer({workdaySource, guard}={}) {
           return sendJson(res,409,{error:"任务范围或等待队列已变化，请重新核对"});
         }
         if (body.resumeQueueId && body.resumeQueueId === thread.queuedTurns?.[0]?.id && settled(run)) {
+          if (run?.admissionBlocked) delete run.admissionBlocked;
           for (const item of thread.queuedTurns) item.protocol = 2;
         } else if (body.acceptRisk === true && uncertain(run) && body.releaseTurnId &&
             body.releaseTurnId === (run.turnId || run.clientRequestId) && body.clientRequestId === run.clientRequestId &&
             body.acceptedAt === run.acceptedAt) {
           thread.releasedAttempts ||= [];
-          thread.releasedAttempts.push({...run,items:undefined,releasedAt:new Date().toISOString(),workspaceId:thread.workspaceId});
+          const receipt = {...run,items:undefined,releasedAt:new Date().toISOString(),workspaceId:thread.workspaceId};
+          thread.releasedAttempts.push(receipt);
+          detachReleasedSession(thread,receipt);
           thread.liveRun = null;
         } else return sendJson(res,409,{error:"任务已变化，请重新核对"});
         recordState(thread);
