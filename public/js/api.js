@@ -47,17 +47,25 @@ export function readBootstrapCache() {
   }
 }
 
-export async function fetchBootstrapWithRetry(maxAttempts = 3) {
+// Old mobile bookmarks and ordinary selections used the same thread URL.
+// A notification targets one page load only, even if the browser restores this tab.
+export function consumeThreadLink(href, mobile) {
+  const url = new URL(href);
+  const params = url.searchParams;
+  const card = params.get("from") === "feishu";
+  const requested = !mobile || card ? params.get("thread") : null;
+  if (card) params.delete("from");
+  if (mobile && params.has("thread")) params.delete("thread");
+  return { requested, cleanUrl: url.href };
+}
+
+export async function fetchBootstrapWithRetry(requested, maxAttempts = 3) {
   let lastErr = null;
-  let bootstrapUrl = "/api/bootstrap?view=summary&includeActive=1";
-  try {
-    const deepLinkId = new URL(window.location.href).searchParams.get("thread");
-    if (!deepLinkId && isMobileViewport()) bootstrapUrl = "/api/bootstrap?view=summary";
-    bootstrapUrl += "&deferCatalog=1";
-    if (deepLinkId) {
-      bootstrapUrl += `&activeThreadId=${encodeURIComponent(deepLinkId)}`;
-    }
-  } catch {}
+  const params = new URLSearchParams({ view: "summary" });
+  if (requested || !isMobileViewport()) params.set("includeActive", "1");
+  params.set("deferCatalog", "1");
+  if (requested) params.set("activeThreadId", requested);
+  const bootstrapUrl = `/api/bootstrap?${params}`;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
       return await api(bootstrapUrl);
