@@ -75,9 +75,9 @@ For reuse across sessions, configure each participating executor. The example be
 
 ### 电脑、平板和手机 · Desktop, tablet and phone
 
-手机从首页进入时先显示对话列表。打开指定对话链接、刷新详情或从后台返回时保留对应对话。链接失效时回到列表。电脑端仍默认选择最近更新的对话。
+手机新打开或刷新页面时先显示对话列表。点击新飞书消息里的「打开工作台查看详情」会直接进入指定对话，随后页面会清除网址里的对话编号。旧卡片和旧收藏都只有 `?thread=…`，在手机上会打开列表。切回仍在运行的页面会保留当前对话。电脑端保留原有对话链接，默认选择最近更新的对话。
 
-On mobile, the home page opens the conversation list. Direct links, reloads and returning from the background keep the selected conversation. A missing conversation opens the list. Desktop still defaults to the most recently updated conversation.
+On mobile, opening or reloading the page shows the conversation list. New Feishu notifications open the specified conversation and clear the target from the address bar. Older cards and bookmarks with only `?thread=…` open the list. Returning to a running tab keeps your place. Desktop links still open the specified conversation and the desktop home page shows the most recently updated one.
 
 执梦园使用浏览器界面。电脑适合并排检查代码和终端输出，手机可从侧栏筛选运行中或待处理的任务，平板可以打开原会话继续提问。请让各端连接同一个工作台实例。分别安装的实例各自保存数据，不会自动合并。
 
