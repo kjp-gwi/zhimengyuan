@@ -1,4 +1,4 @@
-import { uncertain } from "../lib/execution-state.mjs";
+import { uncertain, startRefusal } from "../lib/execution-state.mjs";
 import { modelServiceTiers } from '../lib/effort.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -34,6 +34,11 @@ async function read(endpoint, body, timeoutMs = 30000, signal) {
   if (!response.ok || data.error) {
     const err = new Error(typeof data.error === 'string' ? data.error : JSON.stringify(data.error || response.status));
     err.httpStatus = response.status;
+    if (["turn/start","agent/turn/start"].includes(body?.method) &&
+        (response.status === 409 || (response.ok && data.type === "rpc/error"))) {
+      const refusal = startRefusal(data.error);
+      if (refusal) throw Object.assign(new Error(refusal),{definitive:true,admissionBlocked:true});
+    }
     const rejected = [400,401,403,404,422,429].includes(response.status) ||
       (response.ok && data.type === "rpc/error" && /RESOURCE_EXHAUSTED|invalid (model|input)|unsupported (model|effort)/i.test(err.message));
     err.definitive = rejected || (response.status === 409 && body?.method?.endsWith("turn/steer") &&
@@ -588,7 +593,7 @@ export async function executeTurn(thread, content, provider, model, effort, pers
     Object.assign(thread.liveRun, { threadId: tid, submittedAt: new Date().toISOString() });
     return retryConnRefused(() => {
       persist();
-      if (thread.liveRun.stopRequestedAt) throw Object.assign(new Error("已在提交前停止"), {definitive:true});
+      if (thread.liveRun.stopRequestedAt) throw Object.assign(new Error("已在提交前停止"), {definitive:true,stoppedBeforeStart:true});
       return rpc(prefix+'turn/start', {
         ...(thread.liveRun.attemptId ? {attemptId:thread.liveRun.attemptId, workspaceId:thread.workspaceId} : {}),
         executor, threadId: tid, model, ...(thread.compareGroupId ? { cwd: thread.worktreePath } : {}), ...(eff ? {effort: eff} : {}),
