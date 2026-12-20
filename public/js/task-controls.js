@@ -26,7 +26,7 @@ export function checkBody(thread, action) {
     queueIds:thread?.queuedTurns?.map(q=>q.id) || [],attemptId:run?.attemptId};
   if (action === "resume") {
     const id = thread?.queuedTurns?.[0]?.id;
-    if (!id || thread.queueBlockReason !== "历史队列等待手动确认" || (thread.workflow && !run?.attemptId) || thread.goal?.status === "running" || needsCheck(run)) return null;
+    if (!id || !["历史队列等待手动确认","任务未启动，后续队列等待手动确认"].includes(thread.queueBlockReason) || (thread.workflow && !run?.attemptId) || thread.goal?.status === "running" || needsCheck(run)) return null;
     return {...scope,resumeQueueId: id};
   }
   if (action === "check") return {check: true};
@@ -62,7 +62,7 @@ export function confirmRelease(thread, resume) {
   const explanation = document.createElement("p");
   explanation.textContent = resume
     ? "队首将按原顺序进入执行。请先核对历史任务是否仍需执行。"
-    : "原任务可能仍在写同一目录或处理外部操作。放行后，后续任务可能与它同时执行。原结果仍标为未知，不会重发原指令。";
+    : "原任务可能仍在写同一目录或处理外部操作。放行后，后续任务可能与它同时执行。原结果仍标为未知，不会重发原指令。普通对话会在新执行会话中继续，保留聊天记录。";
   const scope = document.createElement("p");
   scope.dataset.i18nIgnore = "";
   scope.textContent = [thread.title, resume ? thread.queuedTurns[0].id : thread.liveRun.turnId || thread.liveRun.clientRequestId,
@@ -131,7 +131,7 @@ export function runProgress(thread) {
   if (status === "paused") return fixed("已暂停");
   if (status === "waiting") return fixed("等待输入");
   if (status === "completed") return fixed("工作步骤 · 已完成", "本轮已结束（未验收）");
-  if (status === "failed") return fixed("工作步骤 · 失败", run.startRejected ? "任务未启动" : "执行失败");
+  if (status === "failed") return run.startRejected ? fixed("任务未启动") : fixed("工作步骤 · 失败", "执行失败");
   if (status === "interrupted") return fixed("工作步骤 · 已中断", "已中断");
   if (!["starting","running","inProgress"].includes(status)) return fixed("正在核对任务状态");
 
