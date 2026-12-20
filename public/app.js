@@ -37,6 +37,7 @@ import {
   api,
   normalizeBootstrapThread,
   readBootstrapCache,
+  consumeThreadLink,
   fetchBootstrapWithRetry,
 } from "./js/api.js";
 import {
@@ -97,6 +98,9 @@ const openImageLightbox = (src, alt = "") => openImageLightboxView(src, alt, hap
 import {openAccountPool} from './js/claude-pool.js';
 const openReleaseModal = () => openReleaseModalView({ api, state, setDrawerOpen, showToast });
 
+const { requested: launchThreadId, cleanUrl } = consumeThreadLink(window.location.href, isMobileViewport());
+if (cleanUrl !== window.location.href) window.history.replaceState(window.history.state, "", cleanUrl);
+
 const state = {
   providers: [],
   workspaces: [],
@@ -114,7 +118,7 @@ const state = {
   threadSearchTimer: null,
   threadSearchToken: 0,
   inChatSearch: null,
-  drawerOpen: isMobileViewport() && !requestedThreadId(),
+  drawerOpen: isMobileViewport() && !launchThreadId,
   sidebarCollapsed: readBoolPref("zmy-sidebar-collapsed", false),
   theme: localStorage.getItem("zmy-theme") === "light" ? "light" : "dark",
   quotaCollapsed: readBoolPref("zmy-quota-collapsed", isMobileViewport()),
@@ -198,10 +202,6 @@ function showToast(msg, duration = 2400) {
 
 function activeWorkspace() {
   return state.workspaces.find((w) => w.id === state.activeWorkspaceId) || state.workspaces[0];
-}
-
-function requestedThreadId() {
-  return new URL(window.location.href).searchParams.get("thread");
 }
 
 function activeThread() {
@@ -1326,8 +1326,13 @@ function renderMessages() {
   updateToWorkflowButton();
   const thread = activeThread();
   const ws = activeWorkspace();
-  $("thread-title").removeAttribute("data-i18n");
-  $("thread-title").textContent = thread ? thread.title : t("请选择或新建对话");
+  // Knowledge links can still identify the open chat when filters hide its sidebar row.
+  const title = $("thread-title");
+  title.classList.toggle("active", Boolean(thread));
+  if (thread) title.dataset.threadId = thread.id;
+  else delete title.dataset.threadId;
+  title.removeAttribute("data-i18n");
+  title.textContent = thread ? thread.title : t("请选择或新建对话");
   const mountText = ws ? `共享目录: ${ws.path}  |  远端映射: ${ws.remoteMount}` : "";
   if ($("active-mount-badge")) $("active-mount-badge").textContent = mountText;
   if ($("active-mount-badge-mobile")) $("active-mount-badge-mobile").textContent = mountText;
@@ -2626,12 +2631,12 @@ function scheduleRecentThreadPrefetch() {
   }, 600);
 }
 
-// A reload must follow the current chat even after creating a draft or switching workflows.
+// Mobile selections stay in this page. Only desktop links follow sidebar selections.
 let composerRevision = 0;
 function activateThread(threadId, syncDesktop = false) {
   composerRevision++;
   state.activeThreadId = threadId;
-  if (!syncDesktop && !isMobileViewport()) return;
+  if (!syncDesktop || isMobileViewport()) return;
   const url = new URL(window.location.href);
   if (threadId) url.searchParams.set("thread", threadId);
   else url.searchParams.delete("thread");
@@ -4342,7 +4347,7 @@ function applyBootstrapData(data, { preserveActive = false } = {}) {
   const lostActive = state.activeThreadId && !state.threads.some(t => t.id === state.activeThreadId);
   if (!preserveActive || lostActive) {
     const mobile = isMobileViewport();
-    const requested = requestedThreadId();
+    const requested = preserveActive ? null : launchThreadId;
     state.activeThreadId = initialThreadId(state.threads, state.activeWorkspaceId, requested, mobile);
     if (mobile && !state.activeThreadId && (lostActive || requested)) {
       activateThread(null);
@@ -4729,8 +4734,7 @@ async function init() {
   // then revalidate in background with automatic retry.
   let cached = readBootstrapCache();
   // Only 30 summaries are cached. Never let a partial snapshot override an explicit link.
-  const requested = requestedThreadId();
-  if (requested && !cached?.threads.some(t => t.id === requested)) {
+  if (launchThreadId && !cached?.threads.some(t => t.id === launchThreadId)) {
     cached = null;
   }
   const statusEl = $("run-status");
@@ -4752,7 +4756,7 @@ async function init() {
 
   try {
     bootUpdates = new Set();
-    const data = await fetchBootstrapWithRetry(3);
+    const data = await fetchBootstrapWithRetry(launchThreadId);
     applyBootstrapData(data, { preserveActive: Boolean(cached) });
     const saveCache = () => writeBootstrapCache({ ...data, threads: state.threads });
     if (typeof window.requestIdleCallback === "function") {
