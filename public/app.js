@@ -162,7 +162,7 @@ const showSource = createSourceReader({
   label: turn => turn.role === "user" ? "用户" : turn.role === "assistant" ? providerShortLabel(turn.provider) || "助手" : "系统",
   timestamp: formatDateTime, highlight: highlightTermInElement, quote: setQuotedTurn,
 });
-window.addEventListener("zmy-show-source", e => showSource(e.detail.threadId,e.detail.turnId));
+window.addEventListener("zmy-show-source", e => showSource(e.detail.threadId,e.detail.turnId,{query:e.detail.query || ""}));
 const garden = createGarden({
   showSource,
   api,
@@ -273,6 +273,7 @@ function setComposerCollapsed(collapsed, focusInput = false) {
 function autoResizeComposer() {
   const input = $("composer-input");
   if (!input) return;
+  input.dispatchEvent(new Event("zmy-draft"));
   input.rows = 1;
   input.style.height = "auto";
   const maxH = isMobileViewport() ? 112 : 150;
@@ -1329,6 +1330,7 @@ function renderMessages() {
   // Knowledge links can still identify the open chat when filters hide its sidebar row.
   const title = $("thread-title");
   title.classList.toggle("active", Boolean(thread));
+  title.dataset.workspaceId = thread?.workspaceId || state.activeWorkspaceId || "";
   if (thread) title.dataset.threadId = thread.id;
   else delete title.dataset.threadId;
   title.removeAttribute("data-i18n");
@@ -1489,6 +1491,8 @@ function renderMessages() {
         <span class="msg-actions">
           <button type="button" class="msg-act-btn" data-msg-act="copy">复制</button>
           <button type="button" class="msg-act-btn" data-msg-act="quote">引用</button>
+          ${turn.id && ["user", "assistant"].includes(turn.role) && turn.content?.trim()
+            ? '<button type="button" class="msg-act-btn" data-msg-act="decision">固定决定</button>' : ""}
           ${turn.role === "user" ? '<button type="button" class="msg-act-btn" data-msg-act="edit" data-tooltip="填入输入框修改并重新发送">编辑</button><button type="button" class="msg-act-btn" data-msg-act="rewind" data-tooltip="撤回此条及之后回复并填入输入框重新编辑">撤回</button>' : '<button type="button" class="msg-act-btn" data-msg-act="regen" data-tooltip="使用当前所选模型重新生成此回复">↻ 重试</button>'}
         </span>
         <span class="msg-time">${formatDateTime(turn.createdAt)}</span>
@@ -1553,6 +1557,12 @@ function renderMessages() {
     });
     card.querySelector('[data-msg-act="quote"]')?.addEventListener("click", () => {
       setQuotedTurn(turn, roleLabel);
+    });
+    card.querySelector('[data-msg-act="decision"]')?.addEventListener("click", () => {
+      if (state.activeThreadId !== thread.id) return;
+      window.dispatchEvent(new CustomEvent("zmy-fix-decision", {
+        detail: { threadId: thread.id, turnId: turn.id, content: turn.content },
+      }));
     });
     card.querySelector('[data-msg-act="edit"]')?.addEventListener("click", () => {
       const input = $("composer-input");
