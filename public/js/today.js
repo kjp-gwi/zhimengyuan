@@ -1,3 +1,5 @@
+import {classifyThreadStatus, STATUS_LABELS} from "./thread-status.js";
+import {runProgress} from "./task-controls.js";
 import {canTry, trialDraft, trialUses} from "./trials.js";
 import { getLocale, t } from "./i18n.js";
 // The workday panel creates drafts only. Sending remains in the ordinary composer.
@@ -124,6 +126,59 @@ export function initToday({api,selectThread,threadId,insertDraft,closeMenu,openI
     f.onsubmit=e=>{e.preventDefault();fetchPage({action:"save",id:t.value,mode:mode.value,next:next.value,owner:owner.value,waiting:wait.value==="yes",minutes:Number(interval.value),due:due.value?Date.parse(due.value+"+08:00"):null});};
     root.scrollTop=0;next.focus();
   }
+  function showDesk(){
+    const {threads,workspace}=trialContext();
+    if(!workspace) return root.append(el("p","请先选择工作区。"));
+    const scope=threads.filter(t=>t.workspaceId===workspace && !t.archived);
+    const waiting=t=>t.queuedTurns?.length || t.queueBlockReason || t.liveRun?.waitingForSlot;
+    const verify=t=>["unknown","interrupted","failed","paused","waiting"].includes(classifyThreadStatus(t));
+    const views=[["需接手",verify],["在排队",waiting],["待验收",t=>["review","rejected"].includes(classifyThreadStatus(t))],
+      ["当前对话",t=>t.id===threadId()],["全部",()=>true]];
+    const key="desk:"+location.pathname+":"+workspace;
+    let saved;
+    try{saved=localStorage.getItem(key);}catch{/* Filtering still works with browser storage disabled. */}
+    const filter=field(root,"select","desk","本工作区 · 查看现场",views.some(([v])=>v===saved)?saved:views[0][0],
+      views.map(([v,test])=>[v,v+" · "+scope.filter(test).length]));
+    const list=el("div");
+    root.append(el("p","按打开时的状态显示，查看不会重派任务。不同对话可能修改同一文件，请先核对范围。"),list);
+    const renderList=()=>{
+      const rows=scope.filter(views.find(([v])=>v===filter.value)[1]);
+      list.replaceChildren();
+      if(!rows.length)list.append(el("p","此视图暂无对话。"));
+      let shown=0;
+      const more=button("查看更多",appendRows);
+      function appendRows(){
+        for(const t of rows.slice(shown,shown+10)){
+          const run=t.liveRun, delivery=t.delivery, queue=t.queuedTurns||[];
+          const reason=t.queueBlockReason || (run?.waitingForSlot?"等待可用执行器":run ? runProgress(t).label : "");
+          const current=classifyThreadStatus(t);
+          const c=card(t.title,[STATUS_LABELS[current],reason!==STATUS_LABELS[current] && reason,stamp(t.updatedAt)].filter(Boolean).join(" · "),verify(t),list,true);
+          if(current==="unknown") c.append(el("p","先在原对话核对原任务，确认外部结果前不要重发。"));
+          const last=run?.stages?.findLast(s=>s.status==="completed");
+          if(last)c.append(literal("p","最后完成的阶段 · "+last.label));
+          if(run?.attemptId)c.append(literal("p","尝试编号 · "+run.attemptId));
+          if(delivery)c.append(literal("p",["最近交付",label[delivery.status]||"待核对",delivery.summary,...(delivery.missing||[])].filter(Boolean).join(" · ")));
+          if(queue.length){
+            const chain=el("details");
+            chain.append(el("summary","查看等待顺序 · "+queue.length+" 条"));
+            queue.forEach((q,i)=>chain.append(literal("p",(i+1)+". "+(q.steerUncertain?"引导结果待核对":i?"等第 "+i+" 条结束":reason||"等待领取")+" · "+String(q.content||"").slice(0,100))));
+            c.append(chain);
+          }
+          c.append(button("回到现场",()=>visit(t.id)));
+          if(delivery?.turnId)c.append(button("定位交付",()=>showSource(t.id,delivery.turnId)));
+          if(t.id===threadId())c.append(button("查看代码变更",()=>{dlg.close();document.getElementById("header-diff-btn").click();}));
+          shown++;
+        }
+        if(shown<rows.length)list.append(more); else more.remove();
+      }
+      appendRows();
+    };
+    filter.onchange=()=>{
+      try{localStorage.setItem(key,filter.value);}catch{msg.textContent="视图仅在本次打开期间生效。";}
+      renderList();
+    };
+    renderList();
+  }
   function showTrack(){
     root.append(button("＋ 添加跟踪",()=>edit(null),"wd-primary"),el("p","跟踪只读原任务和已授权汇总。暂停跟踪不会停止原任务。结果未知时先对账。"));
     for(const j of data.jobs){
@@ -215,7 +270,12 @@ export function initToday({api,selectThread,threadId,insertDraft,closeMenu,openI
     });
     if (!empty) c.append(el("p","请在同工作区打开空白输入框，移除附件与引用后再试。"));
     draft.disabled = !empty;
-    c.append(draft);
+    const uses=trialUses(decision,threads,workspace);
+    if (uses.filter(u=>u.status==="rejected").length>=2){
+      const box=el("details");
+      box.append(el("summary","本版已有多次退回，展开复查后再试"),draft);
+      c.append(box);
+    }else c.append(draft);
   }
   function showUses(row,c){
     if (row.choice !== "accept" || !row.fingerprint || !row.threadIds?.length || !trialContext) return;
@@ -223,7 +283,9 @@ export function initToday({api,selectThread,threadId,insertDraft,closeMenu,openI
     const uses = trialUses(row, threads, workspace);
     const status = {verified:"产物核验通过",confirmed:"仅人工收件",rejected:"已退回",pending:"交付待核验",
       interrupted:"人工或执行中断，不计成败",unknown:"结果待核对"};
-    c.append(el("p","版本 " + row.fingerprint));
+    const count=status=>uses.filter(u=>u.status===status).length;
+    c.append(el("p","版本 " + row.fingerprint + " · 采用 " + uses.length + " · 核验通过 " + count("verified") +
+      " · 退回 " + count("rejected") + " · 中断 " + count("interrupted")));
     if (!uses.length) c.append(el("p","已加载消息中未找到原样发送的试用草稿"));
     for (const u of uses) {
       c.append(el("p","已试用 · " + (status[u.status] || status.unknown)));
@@ -344,7 +406,7 @@ export function initToday({api,selectThread,threadId,insertDraft,closeMenu,openI
       fetchPage({action:"schedule",schedule});
     };
   }
-  const pages={now:["今天",showAll],track:["跟踪",showTrack],ideas:["改进",showIdeas],ops:["三实例",showOps]};
+  const pages={now:["今天",showAll],...(trialContext?{desk:["接手",showDesk]}:{}),track:["跟踪",showTrack],ideas:["改进",showIdeas],ops:["三实例",showOps]};
   const settings=dlg.querySelector('header [data-key="schedule"]');
   function render(){
     root.replaceChildren();root.scrollTop=0;
