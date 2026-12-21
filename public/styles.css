@@ -1936,3 +1936,32 @@ dialog.claude-pool { width:min(420px,92vw); max-height:88dvh; padding:20px; bord
 .claude-pool .pool-providers { display:flex; gap:4px; background:var(--bg-card); border-radius:12px; padding:4px; margin-top:12px }
 .claude-pool .pool-providers button { flex:1; border-color:transparent; color:var(--text-muted); font-weight:600 }
 .claude-pool .pool-providers [aria-pressed="true"] { color:var(--text); background:var(--accent-soft); border-color:var(--accent) }
+
+/* On-demand cluster metrics; native dialog provides focus containment. */
+.cluster-dialog { width: min(960px, calc(100vw - 32px)); max-height: 85dvh; padding: 20px; border: 1px solid var(--border, #555); border-radius: 16px; background: var(--bg-elev, #20232b); color: var(--text, #eee); overflow: auto; }
+.cluster-dialog:modal { overscroll-behavior: contain; }
+.cluster-dialog::backdrop { background: rgb(0 0 0 / 55%); overflow: hidden; overscroll-behavior: contain; }
+.cluster-dialog header { display: flex; align-items: center; gap: 12px; }
+.cluster-dialog h1 { flex: 1; margin: 0; font-size: 18px; }
+.cluster-dialog footer, .cluster-status, .cluster-card p, .cluster-trend figcaption { font-size: 12px; opacity: .8; }
+.cluster-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); gap: 14px; margin: 16px 0; }
+.cluster-card { padding: 16px; border: 1px solid var(--border, #555); border-radius: 12px; min-width: 0; overflow-wrap: anywhere; }
+.cluster-card h3 { margin: 0; font-size: 15px; }
+.cluster-card small { font-weight: normal; opacity: .7; }
+.cluster-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #ef6868; margin-right: 8px; }
+.cluster-dot.online { background: #54c994; }
+.cluster-resource { --cluster-meter: #54c994; font-size: 12px; margin: 12px 0; }
+.cluster-resource span { float: right; }
+.cluster-resource progress { display: block; width: 100%; height: 8px; margin-top: 6px; appearance: none; border: 0; border-radius: 4px; overflow: hidden; background: var(--bg-hover); accent-color: var(--cluster-meter); }
+.cluster-resource.warning { color: #f4ad48; --cluster-meter: #f4ad48; }
+.cluster-resource.danger { color: #ef6868; --cluster-meter: #ef6868; }
+.cluster-resource progress::-webkit-progress-bar { background: var(--bg-hover); }
+.cluster-resource progress::-webkit-progress-value { background: var(--cluster-meter); }
+.cluster-resource progress::-moz-progress-bar { background: var(--cluster-meter); }
+.cluster-trend { margin: 16px 0 0; }
+.cluster-trend svg { width: 100%; height: 60px; overflow: visible; }
+.cluster-trend polyline { fill: none; stroke-width: 2; stroke-linejoin: round; }
+.cluster-cpu { stroke: #70b5ff; }
+.cluster-memory { stroke: #c79bff; }
+.cluster-trend figcaption { color: #c79bff; }
+.cluster-trend figcaption span { color: #70b5ff; }
