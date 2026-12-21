@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import {
   buildContextInjectionPayload,
   buildKnowledgeIndex,
+  decisionView,
+  pinDecision,
   exportThreadToObsidianMarkdown,
   exportWorkspaceToObsidianBundle,
   filterThreadsByView,
@@ -126,4 +128,44 @@ test("Obsidian Markdown export includes YAML frontmatter and native wikilinks", 
   const bundle = exportWorkspaceToObsidianBundle(sampleThreads, { workspaceId: "ws-1", workspaceName: "执梦园" });
   assert.equal(bundle.count, 3);
   assert.ok(bundle.files.every((f) => f.path.startsWith("Threads/") && f.path.endsWith(".md")));
+});
+
+test("a pinned excerpt survives continued conversation and only explicit successors flag its actual users", () => {
+  const threads = structuredClone(sampleThreads);
+  const [source, report, later] = threads;
+  const quote = pinDecision(threads, source, {turnId:"a1", start:2, text:"订单号+事件ID"});
+  const content = `参考 [[decision:${quote.id}|决定 v1]]`;
+  const payload = () => buildContextInjectionPayload({threads,workspaceId:"ws-1",currentThreadId:report.id,text:content});
+  for (let i = 0; i < 6; i++) source.turns.push({id:"follow"+i, role:"user", content:"继续其他讨论"});
+  assert.equal(payload().items[0].preview, quote.text);
+  assert.ok(!payload().promptPrefix.includes("继续其他讨论"));
+  report.turns.push({id:"used", role:"user", content, contextInjections:payload().items});
+  later.turns.push({id:"copy", role:"assistant", content});
+  assert.equal(decisionView(threads,report).used[0].status,"");
+  const second = pinDecision(threads,source,{turnId:"follow1",start:0,text:"继续其他讨论",replaces:quote.id});
+  const third = pinDecision(threads,later,{turnId:"copy",start:0,text:"参考",replaces:second.id});
+  assert.equal(third.version,3);
+  assert.throws(payload, {statusCode:409});
+  assert.throws(()=>pinDecision(threads,later,{turnId:"copy",start:0,text:"参",replaces:second.id}), {statusCode:409});
+  assert.deepEqual(decisionView(threads,later).users.map(d=>d.turnId),["used"]);
+  assert.match(decisionView(threads,report).used[0].status,/待复核/);
+  assert.ok(exportThreadToObsidianMarkdown(report).includes(quote.text));
+});
+
+test("a decision is bound to the original workspace, turn, text range and version", () => {
+  const threads = structuredClone(sampleThreads);
+  const [source,report] = threads;
+  const segment = {turnId:"a1", start:2, text:"订单号"};
+  assert.throws(()=>pinDecision(threads,source,{...segment,start:1}),{statusCode:409});
+  const ref = pinDecision(threads,source,segment);
+  const payload = workspaceId => buildContextInjectionPayload({threads,workspaceId,text:`[[decision:${ref.id}]]`});
+  assert.throws(()=>payload("ws-2"),{statusCode:409});
+  assert.throws(()=>payload(""),{statusCode:409});
+  report.turns.push({id:"use",role:"user",contextInjections:payload("ws-1").items});
+  source.turns[1].content += "更新";
+  assert.throws(()=>payload("ws-1"),{statusCode:409});
+  source.turns.pop();
+  assert.throws(()=>payload("ws-1"),{statusCode:409});
+  assert.equal(decisionView(threads,report).used[0].text,"订单号");
+  assert.match(decisionView(threads,report).used[0].status,/原文已变化或缺失/);
 });

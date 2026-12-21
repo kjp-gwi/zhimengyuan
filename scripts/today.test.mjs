@@ -268,3 +268,39 @@ test("an idle minute tick checks only the workday record, then rechecks a due jo
  d.workday.jobs[0].checkAt=now;
  day.tick();assert.equal(reads,1);assert.equal(writes,1);
 });
+
+test("the handoff view is workspace-local and opening a queued task only navigates", async t=>{
+  const {JSDOM}=await import("jsdom");
+  const {initToday}=await import("../public/js/today.js");
+  const dom=new JSDOM(`<dialog id="workday"><header><button data-key="schedule"></button></header>
+    <nav></nav><div class="wd-body"></div><span role="status"></span>
+    <button class="wd-close"></button><button class="wd-refresh"></button></dialog>
+    <button id="insights-open-btn"></button><button id="workday-open"></button><button id="workday-mobile"></button>`,
+    {url:"https://example.test/"});
+  for(const key of ["document","Option","location","localStorage"]){
+    const old=Object.getOwnPropertyDescriptor(globalThis,key);
+    Object.defineProperty(globalThis,key,{configurable:true,value:dom.window[key]});
+    t.after(()=>old?Object.defineProperty(globalThis,key,old):delete globalThis[key]);
+  }
+  const dlg=document.querySelector("dialog"), reads=[], visits=[];
+  dlg.showModal=()=>{dlg.open=true};
+  dlg.close=()=>{dlg.open=false;dlg.dispatchEvent(new dom.window.Event("close"))};
+  t.after(()=>{dlg.close();dom.window.close()});
+  const task={id:"a",workspaceId:"w",title:"核对原尝试",liveRun:{status:"interrupted",outcomeUnknown:true,attemptId:"sample-1"},
+    queuedTurns:[{content:"第一步"},{content:"第二步"}]};
+  initToday({api:async(path,opts)=>{reads.push([path,opts]);return overview(data(),source,now)},
+    threadId:()=>"x",selectThread:id=>visits.push(id),trialContext:()=>({workspace:"w",threads:[task,
+      {...task,workspaceId:"other",title:"别处"},{...task,archived:true,title:"已归档"}]})});
+  document.querySelector("#workday-open").click();
+  await new Promise(resolve=>setImmediate(resolve));
+  document.querySelector('[data-key="desk"]').click();
+  const root=document.querySelector(".wd-body");
+  assert.match(root.textContent,/sample-1/);
+  const filter=root.querySelector("#wd-desk");
+  filter.value="在排队";filter.onchange();
+  assert.match(root.textContent,/等第 1 条结束/);
+  assert.doesNotMatch(root.textContent,/别处|已归档/);
+  root.querySelector(".wd-card button").click();
+  assert.deepEqual(visits,["a"]);
+  assert.deepEqual(reads,[["/api/today",{}]]);
+});
