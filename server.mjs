@@ -36,7 +36,7 @@ import {consultRoles} from './lib/roles.mjs';
 import {createToday,detachTracking} from "./lib/today.mjs";
 import {createGardenRoutes,carryConsultation,summarizeConsultation} from './lib/garden-routes.mjs';
 import {createKnowledgeRoutes} from './lib/knowledge-routes.mjs';
-import {resolveWikiLinksInText,buildContextInjectionPayload} from './lib/knowledge.mjs';
+import {resolveWikiLinksInText,buildContextInjectionPayload,pinDecision,decisionView} from './lib/knowledge.mjs';
 export {isGoalCompletedReply,buildHandoffSummary};
 import http from "node:http";
 import fs from "node:fs";
@@ -354,7 +354,7 @@ function launchThreadTurn(thread, item, claimStore) {
   let knowledgePrefix = "";
   let contextInjections = [];
   if (hasWikiLinks) {
-    const allThreads = readStore().threads || [];
+    const allThreads = claimStore?.threads || readStore().threads || [];
     const resolved = resolveWikiLinksInText(rawContent, allThreads, thread.workspaceId);
     content = resolved.normalizedText;
     const explicitIds = Array.isArray(knowledgeRefs) ? knowledgeRefs.map((r) => (typeof r === "string" ? r : r?.targetId)).filter(Boolean) : [];
@@ -378,6 +378,7 @@ function launchThreadTurn(thread, item, claimStore) {
       title: it.title,
       mode: it.mode,
       tokenEstimate: it.tokenEstimate,
+      ...(it.decision ? {decision:it.decision} : {}),
     }));
   }
   const needContext = forceContext || thread.activeProvider !== nextProvider || !thread.nativeSessions?.[nextProvider];
@@ -446,6 +447,7 @@ function launchThreadTurn(thread, item, claimStore) {
     thread.title = cur.title;
     thread.pinned = cur.pinned;
     thread.archived = cur.archived;
+    if (cur.decisions) thread.decisions = cur.decisions;
     if (cur.tags !== undefined) thread.tags = cur.tags;
     if (cur.properties !== undefined) thread.properties = cur.properties;
     if (cur.summary !== undefined) thread.summary = cur.summary;
@@ -601,6 +603,8 @@ function advanceGoalIfNeeded(threadId) {
     // This round was evaluated (no completion claim); the user's queued message runs next, so stop instead of auto-continuing.
     return pause(`第 ${thread.goal.round} 轮已评估（未声明完成）；你有插话在排队，目标自动推进已暂停，处理完后可重新发起`);
   }
+  const stale = checkDecisions(store,thread,thread.goal.text+"\n"+thread.goal.criteria);
+  if (stale) return pause(stale);
   thread.goal.round += 1;
   thread.goal.updatedAt = new Date().toISOString();
   saveThread(thread);
@@ -888,12 +892,23 @@ function numberQueue(thread) {
   }
 }
 
+function checkDecisions(store, thread, text) {
+  if (!text?.includes("[[decision:")) return;
+  try {
+    buildContextInjectionPayload({text, threads:store.threads, workspaceId:thread.workspaceId, currentThreadId:thread.id});
+  } catch (e) {
+    if (e.statusCode !== 409) throw e;
+    return e.message;
+  }
+}
+
 function drainQueuedTurn(threadId) {
   if (jobs.has(threadId) || steering.has(threadId)) return;
   const {store, thread:latest} = decisionSnapshot(threadId);
   if (!latest?.queuedTurns?.length || blockReason(latest) || !settled(latest.liveRun)) return;
   const head = latest.queuedTurns[0];
-  if (head.quotedTurn && !resolveQuotedTurn(latest, head.quotedTurn).ok) {
+  if ((head.quotedTurn && !resolveQuotedTurn(latest, head.quotedTurn).ok) ||
+      checkDecisions(store,latest,head.content)) {
     head.quoteInvalid = true;
     recordState(latest);
     writeStore(store,{type:"thread.updated",payload:{thread:latest}});
@@ -1311,6 +1326,18 @@ export function createServer({workdaySource, guard}={}) {
       if (pathname === "/api/today") return await day.handle(req,res);
       if (await handleGitTerminalRoute(req, res, pathname, searchParams)) return;
       if ((pathname === "/api/insights" || pathname.startsWith("/api/threads/")) && await garden.handle(req, res, pathname)) return;
+      if (pathname === "/api/knowledge/decisions" && ["POST","GET"].includes(req.method)) {
+        const body = req.method === "POST" ? await readJsonBody(req) : Object.fromEntries(searchParams);
+        const {store,thread} = decisionSnapshot(body.threadId);
+        if (req.method === "GET" && !body.threadId && body.workspaceId)
+          return sendJson(res,200,decisionView(store.threads,{workspaceId:body.workspaceId}));
+        if (!thread || !thread.workspaceId || thread.workspaceId !== body.workspaceId)
+          return sendJson(res,404,{error:"请在当前工作区重新选择对话"});
+        if (req.method === "GET") return sendJson(res,200,decisionView(store.threads,thread));
+        const pinned = pinDecision(store.threads,thread,body);
+        writeStore(store);
+        return sendJson(res,201,pinned);
+      }
       if (await knowledge.handle(req, res, pathname, searchParams)) return;
 
       if (pathname === "/api/wallpaper/shaders" && req.method === "GET") {
@@ -1971,6 +1998,8 @@ export function createServer({workdaySource, guard}={}) {
         const nextEffort = effortResolved.invalid ? null : effortResolved.effort;
         const maxRounds = Math.min(12, Math.max(1, Number(body.maxRounds) || 5));
         const criteria = String(body.criteria || "").trim().slice(0, 500);
+        const error = checkDecisions(store,thread,goalText+"\n"+criteria);
+        if (error) return sendJson(res,409,{error});
         const requireApprovalBeforeRelease =
           body.requireApprovalBeforeRelease === true ||
           /发布|上线|release|deploy|重启服务/i.test(`${goalText} ${criteria}`);
@@ -2113,6 +2142,7 @@ export function createServer({workdaySource, guard}={}) {
         if (steering.get(threadId) === queueId) return sendJson(res, 202, { pending: true });
         if (steering.has(threadId)) return sendJson(res, 409, { error: "正在引导，请稍后再试" });
         if (item.steerUncertain) return sendJson(res, 202, { uncertain: true, thread: initial });
+        if (item.content?.includes("[[decision:")) return sendJson(res,409,{error:"固定决定需在出队时核对版本，请按队列发送"});
         const run = initial.liveRun;
         const target = searchParams.get("expectedTurnId");
         if (target && target !== run?.turnId) return sendJson(res, 409, { error: "当前任务已切换" });
@@ -2431,6 +2461,8 @@ export function createServer({workdaySource, guard}={}) {
         const {store: queueStore, thread: current} = decisionSnapshot(threadId);
         if (!current) return sendJson(res,404,{error:"会话不存在"});
         if (handleReplay(current)) return;
+        const error = checkDecisions(queueStore,current,content);
+        if (error) return sendJson(res,409,{error});
         current.queuedTurns ||= [];
         current.queuedTurns.push({ id:"q-"+crypto.randomUUID(),protocol:2,clientRequestId:requestId,
           ...(body.autoAssist === true ? {autoAssist:true} : {}),
@@ -2462,6 +2494,7 @@ export function createServer({workdaySource, guard}={}) {
         const body = await readJsonBody(req);
         const task = String(body.task || "").trim();
         if (!task) return sendJson(res, 400, { error: "task is required" });
+        if (task.includes("[[decision:")) return sendJson(res,409,{error:"请在普通对话或目标模式中引用固定决定"});
         const initialStore = readStore();
         const workspaceId = body.workspaceId || initialStore.workspaces[0]?.id;
         const steps = Array.isArray(body.steps) && body.steps.length ? body.steps : undefined;
