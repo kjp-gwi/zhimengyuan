@@ -31,6 +31,7 @@ import {getPopularWallpapers, getWeeklyShaders} from './lib/wallpapers.mjs';
 import {searchThreads} from './lib/thread-search.mjs';
 import {upsertHermesSyncThread} from './lib/hermes-sync.mjs';
 import {createGitTerminalRouter} from './routes/git-terminal.mjs';
+import { createClusterMetricsRouter } from './routes/cluster-metrics.mjs';
 import {buildInsights} from './lib/insights.mjs';
 import {consultRoles} from './lib/roles.mjs';
 import {createToday,detachTracking} from "./lib/today.mjs";
@@ -1010,6 +1011,7 @@ const serveStatic = createStaticHandler(PUBLIC_DIR, {
   version: BUILD_INFO.version,
   releasedAt: BUILD_INFO.releasedAt,
 });
+const handleClusterMetrics = createClusterMetricsRouter({ authorized: isTerminalAuthorized, sendJson });
 const handleGitTerminalRoute = createGitTerminalRouter({
   resolveGitCwd,
   getGitStatus,
@@ -1324,6 +1326,7 @@ export function createServer({workdaySource, guard}={}) {
       }
 
       if (pathname === "/api/today") return await day.handle(req,res);
+      if (await handleClusterMetrics(req, res, pathname, searchParams)) return;
       if (await handleGitTerminalRoute(req, res, pathname, searchParams)) return;
       if ((pathname === "/api/insights" || pathname.startsWith("/api/threads/")) && await garden.handle(req, res, pathname)) return;
       if (pathname === "/api/knowledge/decisions" && ["POST","GET"].includes(req.method)) {
