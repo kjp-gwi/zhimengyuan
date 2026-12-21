@@ -133,3 +133,15 @@ test("summary stages report child progress without publishing drafts or replacin
   assert(snapshots.every(r=>r.status==="starting" && !r.turnId && !JSON.stringify(r).includes("hidden")));
   assert.equal(thread.liveRun.stages[0].status,"completed");
 });
+
+test("requests depending on local files go straight to the lead, preserving explicit delegation", () => {
+  const local = "先读取 /srv/demo/config.yaml 并检查日志，再修改配置并运行验证";
+  for (const request of [local, "查阅目录 /data/apps/current/，复核测试，输出结果", "Read /var/log/demo.log, then analyze and fix it"]) {
+    assert.equal(eligible(request),false,request);
+  }
+  for (const request of ["自动分工，"+local,"多模型协作，"+local,"分析 https://example.org/news/latest 并编写摘要","设计 /api/v1/orders 的接口，再写测试"]) {
+    assert.equal(eligible(request),true,request);
+  }
+  assert(!eligible("不要自动分工，"+local));
+  assert(!eligible("自动分工，"+local,{attachments:[{}]}));
+});

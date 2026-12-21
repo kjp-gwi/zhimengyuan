@@ -29,7 +29,7 @@ async function until(predicate) {
   assert.fail("Waiting for " + predicate);
 }
 
-async function fixture(t,{beforeDispatch=false}={}) {
+async function fixture(t,{beforeDispatch=false,direct=false}={}) {
   const dir = mkdtempSync(join(tmpdir(), "normal-assist-"));
   const file = join(dir, "store.sqlite");
   const now = new Date().toISOString();
@@ -129,7 +129,7 @@ async function fixture(t,{beforeDispatch=false}={}) {
     assert.ok(!chat.workflow);
   }
   await boot();
-  if (beforeDispatch) return {row,starts,post};
+  if (beforeDispatch || direct) return {row,starts,post,verifyMain};
   const receipt = await post();
   assert.equal(receipt.http, 202, receipt.error);
   await until(() => row().liveRun?.assistantRun?.turnId === "helper-2-turn");
@@ -210,4 +210,15 @@ test("restart before any stage was submitted does not leave the queue permanentl
   await until(() => f.row().liveRun.status === "completed");
   assert.deepEqual(f.starts.map(s=>s.threadId),["original"]);
   assert.equal(f.starts[0].input[0].text,task.content);
+});
+
+test("local inspection starts only the original session and retains the request and answer", async t => {
+  const f = await fixture(t,{direct:true});
+  const local = {...task, content:"先检查 /srv/example/app.log 再修复报错，运行验证"};
+  assert.equal((await f.post("turns",local)).http, 202);
+  await until(() => f.row().liveRun?.status === "completed");
+  assert.equal((await f.post("turns",local)).replayed,true);
+  f.verifyMain();
+  assert.deepEqual(f.starts.map(s=>s.threadId),["original"]);
+  assert.deepEqual(f.row().turns.map(s=>[s.role,s.content]),[["user",local.content],["assistant",replies.original]]);
 });
