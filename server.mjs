@@ -153,10 +153,23 @@ const terminal=status=>["completed","failed","interrupted"].includes(status);
 // One cancellation controller per running local job.
 const stopSignals=new Map();
 import { eventFrames, selectFrame, sendFrame } from "./lib/event-window.mjs";
+import {createReports} from './lib/silence.mjs';
+// Unchanged polls deliberately skip the database. Borrow only the fresh
+// check time from the matching live attempt, never override stored outcomes.
+const pollingRuns = new Map();
+const silenceReports = createReports(id => {
+  const thread = lookup(id), live = pollingRuns.get(id), saved = thread?.liveRun;
+  if (live?.attemptId && live.attemptId === saved?.attemptId && live.status === saved.status &&
+      live.checkedAt > (saved.checkedAt || '')) {
+    return {...thread,liveRun:{...saved,checkedAt:live.checkedAt}};
+  }
+  return thread;
+}, report=>broadcastEvent('task.report', report));
 const sseClients = new Map();
 let systemHudCache = { data: null, exp: 0 };
 
 function broadcastEvent(type, payload) {
+  if (type === 'thread.updated' && payload?.thread) silenceReports.observe(payload.thread);
   if (sseClients.size === 0) return;
   let frames;
   try {
@@ -596,6 +609,7 @@ function launchThreadTurn(thread, item, claimStore) {
         }
         persist();
       }
+      pollingRuns.set(thread.id,thread.liveRun);
       await executeTurn(thread, drafts + effectivePrompt, nextProvider, nextModel, nextEffort, persist, { signal: stopController.signal });
     } catch (error) {
       const failMsg = String(error?.message || error || '');
@@ -617,6 +631,7 @@ function launchThreadTurn(thread, item, claimStore) {
     .finally(() => {
       if (jobs.get(thread.id) !== task) return;
       jobs.delete(thread.id);
+      pollingRuns.delete(thread.id);
       if (stopSignals.get(thread.id) === stopController) stopSignals.delete(thread.id);
       if (lookup(thread.id)?.liveRun?.clientRequestId === requestId) finalizeRun(thread.id);
       const current = lookup(thread.id);
@@ -737,6 +752,7 @@ async function startWorkflowThread({ task, steps, workspaceId, sourceThreadId, t
   const latestStore = readStore();
   latestStore.threads.unshift(thread);
   writeStore(latestStore);
+  silenceReports.observe(thread);
   watchWorkflow(thread.id);
   return thread;
 }
@@ -1250,6 +1266,7 @@ async function syncFeishuWorkflows({ scheduled = false } = {}) {
       }
       recordState(thread);
       writeStore(store);
+      silenceReports.observe(thread);
       if (fullRun && busy && !settled(thread.liveRun)) watchWorkflow(thread.id);
     }
   })().finally(() => {
@@ -1407,6 +1424,9 @@ export function createServer({workdaySource, guard}={}) {
         });
         res.write(`event: connected\ndata: ${JSON.stringify({ serverTime: new Date().toISOString() })}\n\n`);
         sseClients.set(res, { recent: searchParams.get("tail") === "30", reuse: searchParams.get("reuse") === "1" });
+        for (const report of silenceReports.current()) {
+          if (!sendFrame(res,eventFrames('task.report',report).full)) break;
+        }
         const pingTimer = setInterval(() => {
           try {
             res.write(": ping\n\n");
@@ -2057,6 +2077,7 @@ export function createServer({workdaySource, guard}={}) {
         store.threads.splice(idx, 1);
         detachTracking(store,threadId,true);
         writeStore(store);
+        silenceReports.observe(null,threadId);
         cleanupOrphanedUploads(target, store.threads);
         return sendJson(res, 200, { deleted: threadId });
       }
@@ -2845,6 +2866,7 @@ export function startServer(guard) {
   setInterval(checkToday,60000).unref();
   garden.recoverOnBoot(); // consultations in flight at the last exit → "unknown", read-only, never re-sent
   resumeWorkflows();
+  for (const thread of readStore().threads) silenceReports.observe(thread);
   syncFeishuWorkflows().catch(() => {});
   let hermesSseConnected = false;
   const hermesSseAbort = new AbortController();
