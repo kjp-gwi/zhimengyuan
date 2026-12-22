@@ -153,7 +153,7 @@ const terminal=status=>["completed","failed","interrupted"].includes(status);
 // One cancellation controller per running local job.
 const stopSignals=new Map();
 import { eventFrames, selectFrame, sendFrame } from "./lib/event-window.mjs";
-import {createReports} from './lib/silence.mjs';
+import {createReports, waiting} from './lib/silence.mjs';
 // Unchanged polls deliberately skip the database. Borrow only the fresh
 // check time from the matching live attempt, never override stored outcomes.
 const pollingRuns = new Map();
@@ -2783,7 +2783,7 @@ export function createServer({workdaySource, guard}={}) {
   });
 }
 
-let pollingAsyncFollowups = false;
+let pollingAsyncFollowups = false, followupCursor = 0;
 async function pollAsyncFollowups() {
   if (pollingAsyncFollowups) return;
   pollingAsyncFollowups = true;
@@ -2812,11 +2812,14 @@ async function pollAsyncFollowups() {
         if (jobs.has(t.id)) return false;
         if (t.liveRun && ["starting", "running"].includes(t.liveRun.status)) return false;
         const updatedMs = Date.parse(t.updatedAt || t.liveRun?.completedAt || "");
-        return Number.isFinite(updatedMs) && (now - updatedMs) <= 15 * 60 * 1000;
+        return (t.liveRun?.provider==='agy' && waiting(t)) || (Number.isFinite(updatedMs) && (now - updatedMs) <= 15 * 60 * 1000);
       })
-      .sort((a, b) => Date.parse(b.updatedAt || "") - Date.parse(a.updatedAt || ""))
-      .slice(0, 3);
-    for (const cand of candidates) {
+      .sort((a,b) => a.id.localeCompare(b.id));
+    // Keep the same RPC budget, rotating so a busy inbox cannot starve older jobs.
+    const batch = [];
+    for (let i=0; i<Math.min(3,candidates.length); i++) batch.push(candidates[(followupCursor+i)%candidates.length]);
+    followupCursor = candidates.length ? (followupCursor+batch.length)%candidates.length : 0;
+    for (const cand of batch) {
       const copy = structuredClone(cand);
       let added = [];
       try {
@@ -2831,6 +2834,7 @@ async function pollAsyncFollowups() {
       const target = latestStore.threads[idx];
       // A response belongs only to the session that was queried before the await.
       if (target.archived || target.nativeSessions?.agy !== cand.nativeSessions.agy ||
+          target.liveRun?.attemptId !== cand.liveRun?.attemptId || target.liveRun?.turnId !== cand.liveRun?.turnId ||
           jobs.has(target.id) || ["starting","running"].includes(target.liveRun?.status)) continue;
       let changed = false;
       for (const entry of added) {
@@ -2857,7 +2861,7 @@ if (import.meta.main ?? (process.argv[1] === fileURLToPath(import.meta.url))) {
   startServer(localAccess(process.env.ZHIMENGYUAN_PASSWORD));
 }
 
-export function startServer(guard) {
+export function startServer(guard, monitor) {
   fs.mkdirSync(DEFAULT_WORKSPACE_PATH, {recursive: true});
   const server = createServer({guard});
   const checkToday = () => {
@@ -2867,6 +2871,7 @@ export function startServer(guard) {
   garden.recoverOnBoot(); // consultations in flight at the last exit → "unknown", read-only, never re-sent
   resumeWorkflows();
   for (const thread of readStore().threads) silenceReports.observe(thread);
+  monitor?.(silenceReports.signal);
   syncFeishuWorkflows().catch(() => {});
   let hermesSseConnected = false;
   const hermesSseAbort = new AbortController();
