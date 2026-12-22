@@ -1821,3 +1821,26 @@ button.msg-quote-ref .msg-quote-ref-text { max-inline-size: 100%; }
 .source-message > button { margin-block-start: 6px; margin-inline-end: 8px; }
 .source-execution { color: var(--text-muted); font-size: 12px; line-height: 1.65; overflow-wrap: anywhere; margin-block: 6px; }
 .source-execution summary { cursor: pointer; padding-block: 4px; }
+
+/* In-message delivery cards */
+.chat-files { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr)); gap:10px; margin-block:10px; align-items:start; }
+.chat-files:empty { display:none }
+.chat-file { margin:0; min-inline-size:0; max-inline-size:26rem; background:var(--bg-card); border:1px solid var(--border); border-radius:14px; }
+.chat-file button, .chat-file img, .chat-file video, .chat-file audio { display:block; inline-size:100%; border-radius:13px 13px 0 0; }
+.chat-file button { border:0; padding:0; cursor:zoom-in; background:var(--bg-hover); }
+.chat-file img, .chat-file video { aspect-ratio:16 / 10; block-size:auto; object-fit:contain; }
+.chat-file video { background:#101114 }
+.chat-file figcaption, .chat-file a { display:flex; align-items:center; min-block-size:44px; gap:10px; }
+.chat-file figcaption { padding:9px 10px; }
+.chat-file a { text-decoration:none; color:var(--text); font-size:14px; }
+.chat-file a:first-child { flex:1; min-inline-size:0; }
+.chat-file strong { font-weight:550; line-height:1.4; overflow-wrap:anywhere; }
+.chat-file small { display:block; margin-top:3px; color:var(--text-muted); font-variant-numeric:tabular-nums; }
+.chat-file a:last-child, .chat-files > button { min-inline-size:44px; min-block-size:44px; justify-content:center; color:var(--accent); border-radius:10px; background:var(--accent-soft); }
+.chat-file a:hover strong { text-decoration:underline; }
+.file-symbol { display:grid; place-items:center; flex:0 0 36px; block-size:42px; border-radius:5px; background:#4e6dc6; color:#fff; font:bold 11px system-ui; clip-path:polygon(0 0,72% 0,100% 24%,100% 100%,0 100%); }
+.file-symbol:is([data-kind=PDF],[data-kind^=PPT]) { background:#c44238 }
+.file-symbol:is([data-kind^=XLS],[data-kind=CSV],[data-kind=PNG],[data-kind^=JP]) { background:#087c58 }
+.file-symbol:is([data-kind=ZIP],[data-kind=RAR],[data-kind="7Z"]) { background:#995a14 }
+.zmy-image-lightbox a[download] { position:fixed; bottom:calc(16px + env(safe-area-inset-bottom,0px)); display:grid; place-items:center; min-height:44px; padding-inline:22px; border-radius:22px; background:#087c58; color:white; text-decoration:none; }
+#zmy-image-lightbox .zmy-lightbox-close { min-width:68px; height:44px; border-radius:22px; font-size:14px; white-space:nowrap; }
