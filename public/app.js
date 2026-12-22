@@ -280,13 +280,19 @@ function autoResizeComposer() {
   input.style.height = `${Math.min(input.scrollHeight, maxH)}px`;
 }
 
-function scrollChatToBottom(instant = true) {
+function scrollChatToBottom(instant = true, showResults = false) {
   const c = $("chat-messages");
   if (!c) return;
   if (instant) {
     const prevBehavior = c.style.scrollBehavior;
     c.style.scrollBehavior = "auto";
     c.scrollTop = c.scrollHeight;
+    // Keep the newest attachment above the receipt and run details on small screens.
+    if (showResults && c.querySelector(".chat-file")) {
+      const card = Array.from(c.querySelectorAll(".msg-card")).at(-1);
+      const first = card?.querySelector(".chat-file");
+      if (first) c.scrollTop += Math.min(0, first.getBoundingClientRect().top - c.getBoundingClientRect().top - 12);
+    }
     void c.offsetHeight;
     c.style.scrollBehavior = prevBehavior;
   } else {
@@ -303,10 +309,10 @@ function markUserScroll() {
 function scheduleScrollChatToBottom(threadId) {
   const tryScroll = () => {
     if (userScrolledChat || state.activeThreadId !== threadId) return;
-    scrollChatToBottom(true);
+    scrollChatToBottom(true, true);
     updateScrollBottomButton();
   };
-  scrollChatToBottom(true);
+  scrollChatToBottom(true, true);
   requestAnimationFrame(tryScroll);
   setTimeout(tryScroll, 60);
   setTimeout(tryScroll, 220);
@@ -1322,6 +1328,109 @@ function setComposerControlsOpen(open) {
   }
 }
 
+function resultCard(file, url, recent) {
+  const {name, size, type = ""} = file;
+  const en = getLocale() === "en-US";
+  const save = en ? "Save" : "保存";
+  const preview = en ? "Preview" : "预览";
+  const ext = name.split(".").pop().toUpperCase();
+  const figure = document.createElement("figure");
+  figure.className = "chat-file";
+  const row = document.createElement("figcaption");
+  const main = document.createElement("a");
+  const download = document.createElement("a");
+  download.href = main.href = url;
+  download.download = main.download = name;
+  download.textContent = save;
+  download.setAttribute("aria-label", save + " " + name);
+  main.innerHTML = '<span class="file-symbol" aria-hidden="true"></span><span><strong></strong><small></small></span>';
+  main.querySelector("strong").textContent = name;
+  main.querySelector("small").textContent = formatBytes(size);
+  const badge = main.firstChild;
+  badge.textContent = ext.slice(0,4);
+  badge.dataset.kind = ext;
+  row.append(main, download);
+  const src = url + "/preview";
+  if (type === "application/pdf") {
+    main.removeAttribute("download");
+    main.href = src;
+    main.target = "_blank";
+    main.rel = "noopener";
+    main.querySelector("small").append(" · " + preview);
+  } else if (type.startsWith("image/")) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.setAttribute("aria-label", preview + " " + name);
+    const img = new Image();
+    img.alt = name;
+    img.decoding = "async";
+    if (!recent) img.loading = "lazy";
+    img.addEventListener("error", () => { button.remove(); main.querySelector("small").append(en ? " · Preview unavailable" : " · 无法预览"); });
+    img.src = src;
+    button.append(img);
+    button.addEventListener("click", () => {
+      openImageLightbox(img.src, name);
+      const overlay = $("zmy-image-lightbox");
+      overlay.append(download.cloneNode(true));
+      overlay.querySelector("button").focus();
+    });
+    figure.append(button);
+  } else if (/^(video|audio)\//.test(type)) {
+    const player = document.createElement(type.split("/")[0]);
+    if (player.tagName === "VIDEO") Object.assign(player,{width:384,height:216,playsInline:true});
+    if (!recent) player.setAttribute("loading","lazy");
+    player.controls = true;
+    player.preload = "none";
+    player.setAttribute("aria-label", name);
+    player.src = src;
+    figure.append(player);
+  }
+  figure.append(row);
+  return figure;
+}
+
+async function showReplyFiles(threadId, turn, body, recent) {
+  const path = "/api/chat-files/" + encodeURIComponent(threadId) + "/" + encodeURIComponent(turn.id);
+  const group = document.createElement("div");
+  group.className = "chat-files";
+  body.after(group);
+  let files;
+  try {
+    ({files} = await api(path));
+  } catch {
+    const retry = document.createElement("button");
+    retry.textContent = getLocale() === "en-US" ? "Reload attachments" : "重新加载附件";
+    retry.addEventListener("click", () => { group.remove(); void showReplyFiles(threadId, turn, body, recent); });
+    group.append(retry);
+    return;
+  }
+  if (!group.isConnected) return;
+  if (!files?.length) {
+    if (turn.content.includes("sandbox:/mnt/data/")) {
+      group.textContent = getLocale() === "en-US" ? "Original file unavailable" : "旧附件暂时无法读取";
+    }
+    return;
+  }
+  const chat = $("chat-messages"), follow = isChatAtBottom(chat);
+  const refs = new Map();
+  for (const file of files) {
+    group.append(resultCard(file, appBase + path + "/" + file.key, recent));
+    for (const ref of file.refs) refs.set(ref, file.name);
+  }
+  // Only simplify successfully resolved references. Preserve code examples, external links and original copy text.
+  const walk = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+  for (let node; (node = walk.nextNode());) {
+    if (node.parentElement.closest("pre,a")) continue;
+    const links = /!?\[([^\]\n]*)\]\(\s*(?:<([^>\n]+)>|([^)\s]+))\s*\)/g;
+    const clean = (keepLabel) => node.data.replace(links, (source, label, angle, ref) =>
+      refs.has(angle || ref) ? (keepLabel ? label : "") : source);
+    if (refs.has(node.data.trim())) node.data = refs.get(node.data.trim());
+    else if (node.data.includes("](")) node.data = clean(false).trim() ? clean(true) : "";
+  }
+  for (const p of body.querySelectorAll("p")) if (!p.textContent.trim()) p.remove();
+  if (follow) scrollChatToBottom(true, true);
+}
+
 function renderMessages() {
   const pendingSubmission = receipts.get(state.activeThreadId);
   updateToWorkflowButton();
@@ -1507,6 +1616,9 @@ function renderMessages() {
     if (turn.role === "assistant") {
       bodyEl.classList.add("md");
       bodyEl.innerHTML = renderMarkdown(turn.content);
+      if (turn.id && !turn.imported && /artifacts\/|sandbox:\/mnt\/data\//.test(turn.content)) {
+        void showReplyFiles(thread.id, turn, bodyEl, turn === turns.at(-1));
+      }
       bodyEl.querySelectorAll(".md-copy").forEach((btn) => btn.addEventListener("click", () => {
         copyText(btn.closest(".md-code").querySelector("code").textContent);
         const orig = btn.textContent;
@@ -1692,7 +1804,7 @@ function renderMessages() {
     pendingScrollToBottomThreadId = null;
     scheduleScrollChatToBottom(thread.id);
   } else if (followBottom) {
-    scrollChatToBottom(true);
+    scrollChatToBottom(true, true);
   } else {
     restoreChatScrollAnchor(container, scrollAnchor);
   }
@@ -4712,7 +4824,7 @@ async function init() {
       tailFrame = requestAnimationFrame(() => {
         tailFrame = null;
         if (id && id === state.activeThreadId && !userScrolledChat && !isChatAtBottom(chatEl)) {
-          scrollChatToBottom(true);
+          scrollChatToBottom(true, true);
         }
       });
     }, true);
