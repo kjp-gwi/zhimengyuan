@@ -2922,6 +2922,36 @@ function formatRunError(raw) {
   if (/Unsupported native AGY configuration|Native AGY configuration value unavailable/i.test(s)) return '当前模型配置暂不可用，请切换模型或思考强度后重试';
   return s.slice(0, 250);
 }
+// One persistent, accessible row per silent task, including other conversations.
+const reportRows = new Map();
+const reportPanel = document.createElement('div');
+reportPanel.id = 'task-reports';
+reportPanel.setAttribute('role','status');
+reportPanel.setAttribute('aria-live','polite');
+reportPanel.style.cssText = 'flex:none;max-height:25vh;overflow:auto;overflow-wrap:anywhere';
+function renderTaskReport(report) {
+  const {id,clear,title,text,at} = report;
+  if (clear) {
+    reportRows.get(id)?.remove();
+    reportRows.delete(id);
+    return;
+  }
+  if (!reportPanel.isConnected) document.querySelector('.chat-stage')?.before(reportPanel);
+  let row = reportRows.get(id);
+  if (!row) {
+    row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'run-status';
+    row.style.cssText = 'display:block;width:100%;min-height:44px;text-align:left;cursor:pointer;background:var(--bg-hover,rgba(100,150,200,.12));color:inherit;border:0;white-space:normal';
+    row.addEventListener('click', () => { if (state.threads.some(t=>t.id===id)) selectThread(id); });
+    reportRows.set(id,row);
+    reportPanel.prepend(row);
+  }
+  const time = new Date(at).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'});
+  row.textContent = time+' · '+title+' · '+text;
+  const active = activeThread();
+  if (active?.id === id && active.liveRun && renderedRunPanel?.panel.isConnected) renderRunProgress(active);
+}
 function updateRunStatus() {
   const pendingSubmission = receipts.get(state.activeThreadId);
   const thread=activeThread(),run=thread?.liveRun;
@@ -3138,6 +3168,8 @@ function connectEventStream() {
     sseSource.addEventListener("connected", () => {
       if (source !== sseSource) return;
       readWindow = createWindowReader();
+      reportRows.clear();
+      reportPanel.replaceChildren();
       sseConnected = true;
       if (previouslyConnected) {
         triggerThreadListSync(0);
@@ -3145,6 +3177,9 @@ function connectEventStream() {
       }
       previouslyConnected = true;
       if (!receipts.get(state.activeThreadId)?.uncertain) clearTimeout(pollTimer);
+    });
+    sseSource.addEventListener("task.report", (event) => {
+      if (source === sseSource) renderTaskReport(JSON.parse(event.data));
     });
     sseSource.addEventListener("thread.updated", (e) => {
       try {
