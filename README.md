@@ -1,12 +1,16 @@
 # 执梦园 · Zhimengyuan
 
-[下载发布版源码 · Download source](https://github.com/kjp-gwi/zhimengyuan/releases/latest) · [中文安装指南](README.zh-CN.md) · [English setup](#start-locally) · [集成配置 / Integrations](docs/integrations.md) · [License](LICENSE)
+[主分支源码 · Main ZIP](https://github.com/kjp-gwi/zhimengyuan/archive/refs/heads/main.zip) · [更新日志 · Changelog](docs/changelog.md) · [正式发布版 · Releases](https://github.com/kjp-gwi/zhimengyuan/releases/latest) · [中文安装指南](README.zh-CN.md) · [English setup](#start-locally) · [集成配置 / Integrations](docs/integrations.md) · [License](LICENSE)
 
 Linux · Node.js 24+ · 模型服务需自行接入 / Bring your own model service
 
-每次回到 AI 编程会话，我都得翻好几个窗口。上次做到哪了？改了哪些文件？还有什么要我确认？为了少来回切换，我做了**执梦园**，把对话、Git 改动和终端放进同一个浏览器窗口，作为自己的单人本地工作台。
+**执梦园**是我为自己做的 AI 编程工作台。你可以让 Claude Code 排查问题，再让 Codex CLI 或 Antigravity 接着做，在同一个浏览器窗口里看 Git 改动、运行测试、检查交付文件。换到手机上，也能通过飞书通知回到原对话。
 
-I built **Zhimengyuan** because every time I came back to an AI coding session, I had three questions. Where did we leave off? Which files changed? What still needs my review? This single-user workspace brings the conversation, Git diff and terminal together in one browser window.
+**Zhimengyuan** is a self-hosted AI coding workspace for one person. Start an investigation with Claude Code, then let Codex CLI or Antigravity pick it up in the same conversation. Review Git diffs, run tests and open files in one browser window. With Feishu configured, you can return to the conversation from your phone.
+
+**主分支 3.4.0 新增聊天附件。** 例如，让助手生成一份季报和封面，你可以直接在回复里点开大图、预览 PDF、保存原件。音视频也能在对话里播放。[查看本次更新](docs/changelog.md)
+
+**New on main in 3.4.0** · Ask for a report and a cover image, then open the image, preview the PDF or save the originals right in the reply. You can also play audio and video in chat. [See what changed](docs/changelog.md)
 
 ![执梦园桌面首页，左侧为会话列表，中间为工作区快捷操作 / Workspace with conversation history and quick actions](docs/images/workspace.webp)
 
