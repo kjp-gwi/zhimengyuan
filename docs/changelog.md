@@ -4,6 +4,13 @@
 
 This log covers changes on `main`. See [GitHub Releases](https://github.com/kjp-gwi/zhimengyuan/releases) for tagged versions.
 
+## 3.4.3 · 2026-12-22 · 后台与审核提醒 / Background and review reminders
+
+- **持续提醒**：后台任务与待审核事项在解决前保持可见提醒，并在执行器进程异常退出时主动回报状态。
+- **静默任务巡检（3.4.2）**：跨会话每 3 分钟检查一次静默任务并回报进展，避免长任务无声卡死。
+
+Background and review reminders stay visible until resolved, and worker exits are reported explicitly. Silent tasks are checked every three minutes across conversations (3.4.2).
+
 ## 3.4.0 · 2026-12-22 · 聊天附件 / Chat attachments
 
 - **图片**　回复里直接显示缩略图。点开看大图，在预览界面就能保存原图。

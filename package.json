@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node --env-file-if-exists=.env server.mjs",
     "migrate": "node archive/migrate.mjs",
-    "test": "node --test scripts/*.test.mjs",
+    "test": "node --test --test-timeout=30000 scripts/*.test.mjs",
     "build": "npm --prefix frontend run build",
     "setup": "npm ci && npm --prefix frontend ci && npm run build && node --env-file-if-exists=.env scripts/init.mjs",
     "cli": "node --env-file-if-exists=.env scripts/zhimengyuan-cli.mjs"

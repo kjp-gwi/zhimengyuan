@@ -66,7 +66,10 @@ export async function openReleaseModal({ api, state, setDrawerOpen, showToast })
       listEl.appendChild(row);
     }
   } catch (err) {
-    listEl.innerHTML = `<div class="release-empty">加载版本列表失败：${err.message}</div>`;
+    const empty = document.createElement("div");
+    empty.className = "release-empty";
+    empty.textContent = `加载版本列表失败：${err?.message || "未知错误"}`;
+    listEl.replaceChildren(empty);
   }
 }
 

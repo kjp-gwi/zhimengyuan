@@ -32,6 +32,10 @@ import {searchThreads} from './lib/thread-search.mjs';
 import {upsertHermesSyncThread} from './lib/hermes-sync.mjs';
 import {createGitTerminalRouter} from './routes/git-terminal.mjs';
 import { createClusterMetricsRouter } from './routes/cluster-metrics.mjs';
+import { createChatFilesHandler } from './routes/chat-files.mjs';
+import { createQuotasRouter } from './routes/quotas.mjs';
+import { createReleasesRouter } from './routes/releases.mjs';
+import { createUploadsRouter } from './routes/uploads.mjs';
 import {buildInsights} from './lib/insights.mjs';
 import {consultRoles} from './lib/roles.mjs';
 import {createToday,detachTracking} from "./lib/today.mjs";
@@ -226,97 +230,18 @@ function workspaceRootFor(thread) {
 }
 
 // Resolve only references already present in a saved assistant reply. URLs never accept a path.
-const previewTypes = new Map(Object.entries({
-  png:"image/png", jpg:"image/jpeg", jpeg:"image/jpeg", gif:"image/gif", webp:"image/webp", avif:"image/avif",
-  pdf:"application/pdf", mp4:"video/mp4", webm:"video/webm", mov:"video/quicktime", m4v:"video/mp4",
-  mp3:"audio/mpeg", m4a:"audio/mp4", wav:"audio/wav", ogg:"audio/ogg",
-}));
-function replyFiles(thread, turn) {
-  const files = new Map();
-  const workspace = path.resolve(workspaceRootFor(thread));
-  if (!fs.existsSync(workspace)) return files;
-  const canonical = fs.realpathSync(workspace);
-  const shared = process.env.CHAT_EXPORT_DIR;
-  for (const ref of extractReplyFileRefs(turn.content)) {
-    const raw = safeDecodeURIComponent(ref.split(/[?#]/)[0], "");
-    if (!raw || raw.split("/").includes("..")) continue;
-    const legacy = raw.startsWith("sandbox:/mnt/data/");
-    if (legacy && (!shared || thread.worktreePath || !fs.existsSync(DEFAULT_WORKSPACE_PATH) || canonical !== fs.realpathSync(DEFAULT_WORKSPACE_PATH))) continue;
-    const root = legacy ? path.resolve(shared) : path.join(canonical, "artifacts");
-    let target = legacy ? raw.slice("sandbox:/mnt/data/".length) : raw.replace(/^file:\/\//i, "");
-    if (target.startsWith(workspace + path.sep)) target = canonical + target.slice(workspace.length);
-    const abs = path.resolve(legacy ? root : canonical, target);
-    if (!abs.startsWith(root + path.sep)) continue;
-    const rel = path.relative(root, abs), name = path.basename(abs);
-    if (/(^|\/)\.|[\x00-\x1f\\]|credential|secret|token|passw|api_?key|id_(rsa|ecdsa|ed25519)/i.test(rel) || redactSecrets(rel) !== rel) continue;
-    const ext = path.extname(name).slice(1).toLowerCase();
-    const type = previewTypes.get(ext);
-    if (!type && !/^(docx?|xlsx?|pptx?|odt|ods|odp|zip|rar|7z|tar|gz|txt|csv|tsv|json|md|markdown|html?|svg|log|patch|py|js|sql|xml|yaml|yml|epub)$/.test(ext)) continue;
-    if (files.has(abs)) { files.get(abs).refs.push(ref); continue; }
-    try {
-      const st = fs.lstatSync(abs);
-      if (!st.isFile() || st.nlink !== 1 || !st.size || fs.realpathSync(abs) !== abs) continue;
-      const timestamp = Date.parse(turn.createdAt || turn.delivery?.updatedAt);
-      if (Number.isFinite(timestamp) && st.mtimeMs > timestamp + 2000) continue;
-      fs.accessSync(abs, fs.constants.R_OK);
-      const key = fileKey(thread, turn, abs, st);
-      files.set(abs, {key, name, size:st.size, type, refs:[ref]});
-    } catch (error) {
-      if (!["ENOENT","ENOTDIR","EACCES","ELOOP","EPERM"].includes(error.code)) throw error;
-    }
-  }
-  return files;
-}
-
-function fileKey(thread, turn, abs, st) {
-  return crypto.createHash("sha256").update(JSON.stringify([thread.id, turn.id, abs,
-    st.dev, st.ino, st.size, st.mtimeMs, st.ctimeMs])).digest("hex");
-}
-
-function sendChatFile(req, res, [,threadId,turnId,key,preview]) {
-  res.setHeader("Cache-Control", "private, no-store");
-  if (!isTerminalAuthorized(req)) return sendJson(res,403,{error:"请先登录"});
-  const thread = lookup(safeDecodeURIComponent(threadId));
-  const turn = thread?.turns.find(t => t.id === safeDecodeURIComponent(turnId) && t.role === "assistant" && !t.imported);
-  const missing = () => sendJson(res,404,{error:"原文件已更改或不可用"});
-  if (!turn || (thread.worktreePath && !isManagedWorktreePath(path.resolve(thread.worktreePath), path.resolve(WORKTREES_ROOT)))) return missing();
-  const files = replyFiles(thread, turn);
-  if (!key) return sendJson(res,200,{files:[...files.values()]});
-  const [abs, file] = [...files].find(([,f]) => f.key === key) || [];
-  if (!file || (preview && !file.type)) return missing();
-  const {size, name} = file;
-  let start = 0, end = size - 1;
-  const range = req.headers.range;
-  if (range) {
-    const m = /^bytes=(\d*)-(\d*)$/.exec(range);
-    if (m?.[1]) { start = Number(m[1]); if (m[2]) end = Math.min(end, Number(m[2])); }
-    else start = m?.[2] ? Math.max(0, size - Number(m[2])) : size;
-    if (start > end) return res.writeHead(416,{"Content-Range":"bytes */"+size}).end();
-    res.setHeader("Content-Range",`bytes ${start}-${end}/${size}`);
-  }
-  let fd;
-  try {
-    fd = fs.openSync(abs, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0));
-    const st = fs.fstatSync(fd);
-    if (!st.isFile() || st.nlink !== 1 || fs.realpathSync(abs) !== abs || fileKey(thread,turn,abs,st) !== key) return missing();
-    res.writeHead(range ? 206 : 200, {
-      "Accept-Ranges":"bytes", "Content-Length":end-start+1,
-      "Content-Type":preview ? file.type : "application/octet-stream",
-      "Content-Disposition":(preview ? "inline" : "attachment")+"; filename*=UTF-8''"+encodeURIComponent(name).replaceAll("'","%27"),
-      "Cross-Origin-Resource-Policy":"same-origin",
-    });
-    if (req.method === "HEAD") return res.end();
-    const stream = fs.createReadStream(abs,{fd,start,end});
-    fd = undefined;
-    res.on("close",()=>stream.destroy());
-    stream.on("error",error=>res.destroy(error)).pipe(res);
-  } catch (error) {
-    if (res.headersSent) return res.destroy(error);
-    return missing();
-  } finally {
-    if (fd !== undefined) fs.closeSync(fd);
-  }
-}
+const sendChatFile = createChatFilesHandler({
+  defaultWorkspacePath: DEFAULT_WORKSPACE_PATH,
+  worktreesRoot: WORKTREES_ROOT,
+  workspaceRootFor,
+  isManagedWorktreePath,
+  isTerminalAuthorized,
+  lookup,
+  extractReplyFileRefs,
+  safeDecodeURIComponent,
+  redactSecrets,
+  sendJson,
+});
 
 const MANUAL_STOP_RE = /^(已手动停止|已暂停目标自动推进)$/;
 /**
@@ -1103,11 +1028,9 @@ function refreshThread(thread) {
  refreshing.set(thread.id,pending);
  return pending;
 }
-const quotaRefreshInFlight = new Map();
 const QUOTA_TRIGGER_COOLDOWN_MS = Math.max(0, Number(process.env.QUOTA_TRIGGER_COOLDOWN_MS ?? 60_000));
 const QUOTA_AUTO_STALE_MS = Math.max(60_000, Number(process.env.QUOTA_AUTO_STALE_MS ?? 180_000));
 const QUOTA_AUTO_COOLDOWN_MS = Math.max(60_000, Number(process.env.QUOTA_AUTO_COOLDOWN_MS ?? 300_000));
-let lastQuotaTriggerAt = 0;
 const { mergeThread, readStore, readThread, readThreadView, snapshotKey, readWorkday, readFollowupThreads, writeStore } = openStore({
   dataDir: DATA_DIR,
   storePath: STORE_PATH,
@@ -1123,6 +1046,39 @@ const serveStatic = createStaticHandler(PUBLIC_DIR, {
   releasedAt: BUILD_INFO.releasedAt,
 });
 const handleClusterMetrics = createClusterMetricsRouter({ authorized: isTerminalAuthorized, sendJson });
+const handleQuotasRoute = createQuotasRouter({
+  dataDir: DATA_DIR,
+  quotaStateDir: QUOTA_STATE_DIR,
+  quotaWaitMs: QUOTA_WAIT_MS,
+  quotaTriggerCooldownMs: QUOTA_TRIGGER_COOLDOWN_MS,
+  quotaAutoStaleMs: QUOTA_AUTO_STALE_MS,
+  quotaAutoCooldownMs: QUOTA_AUTO_COOLDOWN_MS,
+  readStore,
+  writeStore,
+  readJsonBody,
+  sendJson,
+  quotaSnapshot,
+});
+const handleReleasesRoute = createReleasesRouter({
+  dataDir: DATA_DIR,
+  buildInfo: BUILD_INFO,
+  readStore,
+  readJsonBody,
+  sendJson,
+  listReleases,
+  requestRollback,
+});
+const handleUploadsRoute = createUploadsRouter({
+  uploadsDir: UPLOADS_DIR,
+  maxUploadBytes: MAX_UPLOAD_BYTES,
+  textExtRe: TEXT_EXT_RE,
+  safeDecodeURIComponent,
+  readRawBody,
+  isOfficeFile,
+  parseOfficeFile,
+  resolveUploadFilePath,
+  sendJson,
+});
 const handleGitTerminalRoute = createGitTerminalRouter({
   resolveGitCwd,
   getGitStatus,
@@ -1543,42 +1499,7 @@ export function createServer({workdaySource, guard}={}) {
         return;
       }
 
-      if (pathname === "/api/releases" && req.method === "GET") {
-        const store = readStore();
-        const busyCount = store.threads.filter((t) => t.liveRun?.status === "running" || t.liveRun?.status === "starting").length;
-        return sendJson(res, 200, listReleases({
-          releaseRoot: process.env.RELEASE_ROOT || path.join(DATA_DIR, "releases"),
-          currentLink: process.env.CURRENT_LINK || path.join(DATA_DIR, "current"),
-          currentVersion: BUILD_INFO.version,
-          busyCount,
-        }));
-      }
-
-      if (pathname === "/api/releases/rollback" && req.method === "POST") {
-        const body = await readJsonBody(req);
-        const result = requestRollback({
-          releaseId: body?.releaseId,
-          releaseRoot: process.env.RELEASE_ROOT || path.join(DATA_DIR, "releases"),
-          currentLink: process.env.CURRENT_LINK || path.join(DATA_DIR, "current"),
-          dataDir: DATA_DIR,
-          requestDir: process.env.ROLLBACK_REQUEST_DIR || DATA_DIR,
-        });
-        return sendJson(res, result.status, result.body);
-      }
-
-      if (pathname === "/api/busy-count" && req.method === "GET") {
-        const exclude = new Set(
-          String(searchParams.get("exclude") || "")
-            .split(",")
-            .map((s) => s.trim())
-            .filter(Boolean)
-        );
-        const store = readStore();
-        const busyThreads = store.threads
-          .filter((t) => !exclude.has(t.id) && (t.liveRun?.status === "running" || t.liveRun?.status === "starting"))
-          .map((t) => ({ id: t.id, title: t.title, status: t.liveRun.status, provider: t.liveRun.provider }));
-        return sendJson(res, 200, { busy: busyThreads.length, threads: busyThreads });
-      }
+      if (await handleReleasesRoute(req, res, pathname, searchParams)) return;
 
       if (pathname === "/api/model-catalogs" && req.method === "GET") {
         return sendJson(res, 200, { providers: await providers() });
@@ -1659,41 +1580,6 @@ export function createServer({workdaySource, guard}={}) {
         });
       }
 
-      const QUOTA_PROVIDERS = new Set(["claude", "codex", "agy"]);
-      const normalizeSubscriptionExpiry = (value) => {
-        if (value === null || value === undefined || value === "") return null;
-        const str = String(value).trim();
-        if (!str) return null;
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(str)) return undefined;
-        const [y, m, d] = str.split("-").map(Number);
-        const dt = new Date(Date.UTC(y, m - 1, d));
-        if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return undefined;
-        return str;
-      };
-      const mergeSubscriptionExpiries = (quotas, store) => {
-        if (!quotas || !Array.isArray(quotas.items)) return quotas;
-        const overrides = store?.subscriptionExpiries && typeof store.subscriptionExpiries === "object"
-          ? store.subscriptionExpiries
-          : {};
-        return {
-          ...quotas,
-          items: quotas.items.map((item) => {
-            const manual = normalizeSubscriptionExpiry(overrides[item.provider]) || null;
-            if (manual) {
-              return { ...item, subscriptionExpiresAt: manual, subscriptionExpirySource: "manual" };
-            }
-            if (item.subscriptionExpirySource === "manual") {
-              return { ...item, subscriptionExpiresAt: null, subscriptionExpirySource: null };
-            }
-            return {
-              ...item,
-              subscriptionExpiresAt: item.subscriptionExpiresAt || null,
-              subscriptionExpirySource: item.subscriptionExpiresAt ? (item.subscriptionExpirySource || "auto") : null,
-            };
-          }),
-        };
-      };
-
       if (pathname === '/api/agy-pool') {
         return await handlePool(req,res,{path:poolSocket && 'agy',provider:'agy',authorized:isTerminalAuthorized,
           publicBaseUrl:PUBLIC_BASE_URL,lookup,query:searchParams},(_,payload)=>agyPool(payload));
@@ -1701,152 +1587,9 @@ export function createServer({workdaySource, guard}={}) {
       if (pathname === '/api/claude-pool') {
         return await handlePool(req,res,{path:poolSocket,authorized:isTerminalAuthorized,publicBaseUrl:PUBLIC_BASE_URL,lookup,query:searchParams});
       }
-      if (pathname === "/api/quotas/subscription-expiry" && req.method === "PATCH") {
-        const body = await readJsonBody(req);
-        const provider = String(body?.provider || "").trim().toLowerCase();
-        if (!QUOTA_PROVIDERS.has(provider)) {
-          return sendJson(res, 400, { error: "不支持的订阅渠道" });
-        }
-        const normalized = normalizeSubscriptionExpiry(body?.expiresAt);
-        if (normalized === undefined) {
-          return sendJson(res, 400, { error: "到期日期格式需为 YYYY-MM-DD" });
-        }
-        const store = readStore();
-        if (!store.subscriptionExpiries || typeof store.subscriptionExpiries !== "object") {
-          store.subscriptionExpiries = {};
-        }
-        if (normalized) {
-          store.subscriptionExpiries[provider] = normalized;
-        } else {
-          delete store.subscriptionExpiries[provider];
-        }
-        if (store.quotas) {
-          store.quotas = mergeSubscriptionExpiries(store.quotas, store);
-        }
-        writeStore(store);
-        return sendJson(res, 200, {
-          ok: true,
-          provider,
-          expiresAt: normalized,
-          quotas: store.quotas || null,
-        });
-      }
+      if (await handleQuotasRoute(req, res, pathname, searchParams)) return;
 
-      if (pathname === "/api/quotas" && req.method === "GET") {
-        const store = readStore();
-        const refresh = searchParams.get("refresh") === "1";
-        const targetProvider = searchParams.get("provider") || "";
-        const claudeQuotaPath = path.join(QUOTA_STATE_DIR, "claude-quota.json");
-        const agyQuotaPath = path.join(QUOTA_STATE_DIR, "agy-quota.json");
-        const statMtime = (p) => { try { return fs.statSync(p).mtimeMs; } catch { return 0; } };
-        const storedUpdatedMs = store.quotas?.updatedAt ? Date.parse(store.quotas.updatedAt) : 0;
-        const filesNewerThanStore =
-          Boolean(store.quotas) &&
-          Math.max(statMtime(claudeQuotaPath), statMtime(agyQuotaPath)) > (Number.isFinite(storedUpdatedMs) ? storedUpdatedMs : 0);
-        if (!refresh && store.quotas && Number.isFinite(storedUpdatedMs) && Date.now() - storedUpdatedMs >= QUOTA_AUTO_STALE_MS && Date.now() - lastQuotaTriggerAt >= QUOTA_AUTO_COOLDOWN_MS) {
-          lastQuotaTriggerAt = Date.now();
-          try {
-            fs.writeFileSync(path.join(DATA_DIR, ".quota-refresh-trigger"), `${Date.now()}\n`, "utf8");
-          } catch {}
-        }
-        if (refresh || !store.quotas || filesNewerThanStore) {
-          const inflightKey = `${refresh ? "refresh" : "init"}:${targetProvider || "all"}`;
-          let pending = quotaRefreshInFlight.get(inflightKey);
-          if (!pending) {
-            pending = (async () => {
-              if (refresh && targetProvider !== "codex" && QUOTA_WAIT_MS > 0 && Date.now() - lastQuotaTriggerAt >= QUOTA_TRIGGER_COOLDOWN_MS) {
-                lastQuotaTriggerAt = Date.now();
-                const watchFiles = targetProvider === "claude"
-                  ? [claudeQuotaPath]
-                  : targetProvider === "agy"
-                    ? [agyQuotaPath]
-                    : [claudeQuotaPath, agyQuotaPath];
-                const before = watchFiles.map(statMtime);
-                let triggered = false;
-                try {
-                  fs.writeFileSync(path.join(DATA_DIR, ".quota-refresh-trigger"), `${Date.now()}\n`, "utf8");
-                  triggered = true;
-                } catch {}
-                if (triggered) {
-                  const deadline = Date.now() + QUOTA_WAIT_MS;
-                  while (Date.now() < deadline) {
-                    await new Promise((r) => setTimeout(r, 400));
-                    if (watchFiles.every((p, idx) => statMtime(p) > before[idx])) break;
-                  }
-                }
-              }
-              const quotas = await quotaSnapshot(refresh, {
-                provider: targetProvider,
-                previous: readStore().quotas,
-              });
-              const latest = readStore();
-              const merged = mergeSubscriptionExpiries(quotas, latest);
-              latest.quotas = merged;
-              writeStore(latest);
-              return merged;
-            })().finally(() => {
-              quotaRefreshInFlight.delete(inflightKey);
-            });
-            quotaRefreshInFlight.set(inflightKey, pending);
-          }
-          const quotas = await pending;
-          return sendJson(res, 200, mergeSubscriptionExpiries(quotas, readStore()));
-        }
-        return sendJson(res, 200, mergeSubscriptionExpiries(store.quotas, store));
-      }
-
-      if (pathname === "/api/uploads" && req.method === "POST") {
-        const headerName = String(req.headers["x-file-name"] || "upload.bin");
-        const rawName = safeDecodeURIComponent(headerName, headerName);
-        const safeBase = path.basename(rawName).replace(/[^a-zA-Z0-9._\-\u4e00-\u9fa5]/g, "_").slice(0, 120) || "upload.bin";
-        const mime = String(req.headers["content-type"] || "application/octet-stream").split(";")[0].trim();
-        const buf = await readRawBody(req, MAX_UPLOAD_BYTES);
-        if (!buf.length) return sendJson(res, 400, { error: "空文件无法上传" });
-        fs.mkdirSync(UPLOADS_DIR, { recursive: true });
-        const id = `f-${crypto.randomBytes(6).toString("hex")}`;
-        const storedName = `${id}-${safeBase}`;
-        const fullPath = path.join(UPLOADS_DIR, storedName);
-        fs.writeFileSync(fullPath, buf);
-        let textPreview = null;
-        if ((mime.startsWith("text/") || mime === "application/json" || TEXT_EXT_RE.test(safeBase)) && buf.length <= 64 * 1024) {
-          textPreview = buf.toString("utf8").slice(0, 12000);
-        } else if (isOfficeFile(safeBase)) {
-          try {
-            textPreview = parseOfficeFile(fullPath, safeBase).text.slice(0, 12000);
-          } catch {}
-        }
-        return sendJson(res, 201, {
-          id,
-          name: safeBase,
-          storedName,
-          size: buf.length,
-          mime,
-          url: `/zhimengyuan/api/uploads/${encodeURIComponent(storedName)}`,
-          ...(textPreview !== null ? { textPreview } : {}),
-        });
-      }
-
-      const uploadGetMatch = pathname.match(/^\/api\/uploads\/([^/]+)$/);
-      if (uploadGetMatch && req.method === "GET") {
-        let decodedName = "";
-        try {
-          decodedName = decodeURIComponent(uploadGetMatch[1]);
-        } catch {
-          return sendJson(res, 400, { error: "无效的附件名称" });
-        }
-        const storedName = path.basename(decodedName);
-        const fullPath = resolveUploadFilePath(storedName);
-        if (!fullPath || !fs.existsSync(fullPath)) {
-          return sendJson(res, 404, { error: "附件不存在" });
-        }
-        res.writeHead(200, {
-          "Content-Type": "application/octet-stream",
-          "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(storedName)}`,
-          "Cache-Control": "private, max-age=3600",
-        });
-        fs.createReadStream(fullPath).pipe(res);
-        return;
-      }
+      if (await handleUploadsRoute(req, res, pathname)) return;
 
       if (pathname === "/api/workspaces" && req.method === "POST") {
         return sendJson(res, 409, { error: "工作目录由 zhimengyuan 服务端统一管理，此处不会创建虚假挂载。" });

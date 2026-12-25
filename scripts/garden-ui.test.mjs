@@ -424,7 +424,7 @@ const { buildLabPlan: buildLabPlanLib } = await import("../lib/roles.mjs");
 /** 独立对照：用真实 office.py reconcile 计算同一输入。 */
 function officeReconcile(payload) {
   const code = "import importlib.util,json,sys\nspec=importlib.util.spec_from_file_location('o',sys.argv[1]);o=importlib.util.module_from_spec(spec);spec.loader.exec_module(o)\ntry:\n  print(json.dumps({'ok':True,'r':o.reconcile(json.loads(sys.stdin.read()))},ensure_ascii=False))\nexcept o.InputError as e:\n  print(json.dumps({'ok':False,'e':str(e)},ensure_ascii=False))";
-  const out = execFileSync(process.env.PYTHON || "python3", ["-I", "-B", "-c", code, path.join(ROOT, "scripts", "office.py")], { input: JSON.stringify(payload) });
+  const out = execFileSync(process.env.PYTHON || "python3", ["-I", "-B", "-c", code, path.join(ROOT, "scripts", "office.py")], { input: JSON.stringify(payload), timeout: 15000, killSignal: "SIGKILL" });
   return JSON.parse(out.toString());
 }
 
