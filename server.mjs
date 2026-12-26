@@ -20,6 +20,7 @@ import {createFeishuNotifier,describeOutcome} from './lib/feishu.mjs';
 import {resolveQuotedTurn,buildQuotePrompt,buildHandoffContext} from './lib/handoff.mjs';
 import { createDeliveryQueue, pendingVerification } from './lib/delivery-queue.mjs';
 import {reviewDelivery, detectDeliveryRequest, extractReplyFileRefs, redactSecrets} from './lib/delivery.mjs';
+import { buildReceipt, snapshotTree } from './lib/proof.mjs';
 import { openStore } from './lib/open-store.mjs';
 import {buildHandoffSummary} from './lib/store.mjs';
 import {looksLikeLargeTask,planWorthSuggesting,buildWorkflowHandoffTask} from './lib/workflow-handoff.mjs';
@@ -307,9 +308,13 @@ function completeDelivery(threadId, id, delivery) {
   if (kind === "goal") {
     finishGoalReview(thread, turn, delivery);
   } else {
-    if (kind === "workflow") delivery.runId = runId;
-    thread.delivery = delivery;
-    if (turn) turn.delivery = { ...delivery };
+    if (delivery) {
+      if (kind === "workflow") delivery.runId = runId;
+      thread.delivery = delivery;
+      if (turn) turn.delivery = { ...delivery };
+    } else {
+      retireStaleDelivery(thread);
+    }
     saveThread(thread);
     if (kind === "run") {
       void notifyFeishuTaskEvent(thread, describeOutcome(thread), turn?.content || "", requestId);
@@ -320,12 +325,29 @@ function completeDelivery(threadId, id, delivery) {
   drainQueuedTurn(threadId);
 }
 
+const proofChains = new Map();
+function enqueueProofCheck(root, fn) {
+  const key = path.resolve(root || ".");
+  const prev = proofChains.get(key) || Promise.resolve();
+  const next = prev.then(fn, fn);
+  proofChains.set(key, next.finally(() => { if (proofChains.get(key) === next) proofChains.delete(key); }));
+  return next;
+}
+
+function hasConcurrentActiveRun(thread, store = readStore()) {
+  const target = path.resolve(workspaceRootFor(thread));
+  return (store.threads || []).some((other) => other.id !== thread.id &&
+    ["starting", "running"].includes(other.liveRun?.status) &&
+    path.resolve(workspaceRootFor(other)) === target);
+}
+
 /**
  * Idempotent per-request finalisation of a local run: delivery read-back (non-goal rounds) and one truthful notification.
  * Called from the job's finally and from refresh-recovery so a restart never loses or doubles the outcome.
  */
 function finalizeRun(threadId) {
-  const thread = readStore().threads.find((t) => t.id === threadId);
+  const store = readStore();
+  const thread = store.threads.find((t) => t.id === threadId);
   const run = thread?.liveRun;
   if (!run || !settled(run) || !run.clientRequestId || run.hermesRunId) return;
   if (run.finalizedFor === run.clientRequestId) return;
@@ -336,8 +358,30 @@ function finalizeRun(threadId) {
     const assistantTurn = run.turnId ? thread.turns.find((t) => t.id === run.turnId && t.role === "assistant") : null;
     if (userTurn) {
       const requestText = [userTurn.content, ...(run.steeredItems || []).map((s) => s.content)].join("\n");
+      const root = workspaceRootFor(thread);
+      const ws = (store.workspaces || []).find((w) => w.id === thread.workspaceId);
+      const concurrent = Boolean(run.proofConcurrent || hasConcurrentActiveRun(thread, store));
+      if (run.baseTree) {
+        const proofPromise = enqueueProofCheck(root, async () => {
+          const codeProof = await buildReceipt({
+            cwd: root,
+            baseTree: run.baseTree,
+            command: typeof ws?.checkCommand === "string" ? ws.checkCommand : "",
+            concurrent,
+            verifyRedGreen: ws?.verifyRedGreen !== false,
+          });
+          return evaluateDelivery({
+            requestText, replyText: assistantTurn?.content || "", workspaceRoot: root,
+            sinceMs: Date.parse(run.acceptedAt) || 0, codeProof,
+            turnId: assistantTurn?.id, requestId: run.clientRequestId,
+          });
+        });
+        deferDelivery(thread, proofPromise, "run", assistantTurn?.id);
+        saveThread(thread);
+        return;
+      }
       const delivery = evaluateDelivery({
-        requestText, replyText: assistantTurn?.content || "", workspaceRoot: workspaceRootFor(thread),
+        requestText, replyText: assistantTurn?.content || "", workspaceRoot: root,
         sinceMs: Date.parse(run.acceptedAt) || 0, turnId: assistantTurn?.id, requestId: run.clientRequestId,
       });
       if (delivery instanceof Promise) {
@@ -521,6 +565,10 @@ function launchThreadTurn(thread, item, claimStore) {
         }
         await verifyComparisonTree(thread);
       }
+      const runRoot = workspaceRootFor(thread);
+      thread.liveRun.proofConcurrent = hasConcurrentActiveRun(thread);
+      thread.liveRun.baseTree = await snapshotTree(runRoot);
+      persist();
       const effectivePrompt = thread.worktreePath && !prompt.includes(thread.worktreePath)
         ? `[Worktree 目录: ${thread.worktreePath}${thread.worktreeBranch ? ` · 分支 ${thread.worktreeBranch}` : ""}，请仅在此目录内读写文件与执行命令]\n\n${prompt}`
         : prompt;
@@ -1593,6 +1641,20 @@ export function createServer({workdaySource, guard}={}) {
 
       if (pathname === "/api/workspaces" && req.method === "POST") {
         return sendJson(res, 409, { error: "工作目录由 zhimengyuan 服务端统一管理，此处不会创建虚假挂载。" });
+      }
+
+      const wsCheckMatch = pathname.match(/^\/api\/workspaces\/([^/]+)\/check-command$/);
+      if (wsCheckMatch && req.method === "PATCH") {
+        const wsId = decodeURIComponent(wsCheckMatch[1]);
+        const body = await readJsonBody(req);
+        const cmd = typeof body.checkCommand === "string" ? body.checkCommand.trim().slice(0, 300) : "";
+        const store = readStore();
+        const ws = (store.workspaces || []).find((w) => w.id === wsId);
+        if (!ws) return sendJson(res, 404, { error: "工作区不存在" });
+        ws.checkCommand = cmd;
+        if (typeof body.verifyRedGreen === "boolean") ws.verifyRedGreen = body.verifyRedGreen;
+        writeStore(store);
+        return sendJson(res, 200, { ok: true, workspace: { id: ws.id, checkCommand: ws.checkCommand, verifyRedGreen: ws.verifyRedGreen !== false } });
       }
 
       if (pathname === "/api/threads/search" && req.method === "GET") {
