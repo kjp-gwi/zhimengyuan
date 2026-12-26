@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { buildReceipt, snapshotTree } from "../lib/proof.mjs";
 import { evaluateDelivery } from "../lib/delivery.mjs";
+import { buildInsights } from "../lib/insights.mjs";
 
 const CHECK = `"${process.execPath}" --test`;
 const BUGGY = "export const add = (a, b) => a - b;\n";
@@ -167,4 +168,20 @@ test("纯改代码回合经 evaluateDelivery 生成 pending 收据，不自动 v
   assert.equal(delivery.checks.verdict, "proven");
   assert.equal(delivery.checks.fileCount, 2);
   assert.ok(delivery.evidence.some((e) => e.includes("代码改动收据")));
+});
+
+test("buildInsights 将代码收据纳入待拍板列表并按 failed > tainted > proven 排序", () => {
+  const now = Date.now();
+  const mk = (id, title, verdict, reason) => ({
+    id, title, updatedAt: new Date(now).toISOString(), turns: [],
+    delivery: { id: `d-${id}`, status: "pending", missing: ["需人工复核"], checks: { verdict, fileCount: 2, reason } },
+  });
+  const ins = buildInsights([
+    mk("t-ok", "已证实改动", "proven", "旧红新绿"),
+    mk("t-taint", "被改测试改动", "tainted", "改写了既有测试"),
+    mk("t-fail", "检查失败改动", "failed", "改后代码未通过检查"),
+  ], now, { allDecisions: true });
+  assert.deepEqual(ins.focus.map((f) => f.threadId), ["t-fail", "t-taint", "t-ok"]);
+  assert.match(ins.focus[0].reason, /代码检查失败/);
+  assert.match(ins.focus[1].reason, /测试或配置被改/);
 });
