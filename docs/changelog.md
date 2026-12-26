@@ -4,6 +4,14 @@
 
 This log covers changes on `main`. See [GitHub Releases](https://github.com/kjp-gwi/zhimengyuan/releases) for tagged versions.
 
+## 3.4.4 · 2026-12-26 · 代码改动收据 / Code change receipts
+
+- **代码改动收据（`lib/proof.mjs`）**：普通回合发指令前记录工作区 Git 树快照（不触碰暂存区与工作区），回合完成后在临时工作树中异步执行工作区配置的检查命令，按 `proven / unproven / failed / tainted / unknown` 五态生成收据并挂载到 `delivery.checks`，状态保持 `pending` 交由人工复核确认。
+- **工作区检查配置**：新增 `PATCH /api/workspaces/:id/check-command` 接口，仅从用户显式配置读取检查命令与红绿对照开关，隔离服务进程敏感环境变量。
+- **今日工作提示**：交付列表展示代码改动收据与改测试警示；待拍板数量达到 5 件时提示优先清理验收。
+
+Ordinary turns now snapshot the Git tree before dispatch and asynchronously verify code changes in an isolated temporary worktree using the workspace's configured check command, attaching structured receipts (`delivery.checks`) while keeping delivery status `pending` for human review. Today shows receipt verdicts and a non-blocking WIP reminder once five decisions are pending.
+
 ## 3.4.3 · 2026-12-22 · 后台与审核提醒 / Background and review reminders
 
 - **持续提醒**：后台任务与待审核事项在解决前保持可见提醒，并在执行器进程异常退出时主动回报状态。
