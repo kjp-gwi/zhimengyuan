@@ -40,13 +40,14 @@ async function resolveManagedWorkspace(store, { workspaceId, cwd }) {
 }
 
 export function createReceiptsRouter({ readStore, writeStore, sendJson, readJsonBody, enqueueProofCheck, hasConcurrentActiveRun }) {
+  const reply = (res, status, body) => { sendJson(res, status, body); return true; };
   return async function handleReceiptsRoute(req, res, pathname, searchParams) {
     // 1. 外部 CLI/IDE 钩子推送代码改动收据（绝不信任请求体里的命令，仅用工作区已配置 checkCommand）
     if (pathname === "/api/receipts/hook" && req.method === "POST") {
       const body = await readJsonBody(req);
       const baseTree = String(body.baseTree || "").trim();
       if (!/^[0-9a-f]{40}$/i.test(baseTree)) {
-        return sendJson(res, 400, { error: "baseTree 必须是 40 位 Git 树哈希" });
+        return reply(res, 400, { error: "baseTree 必须是 40 位 Git 树哈希" });
       }
       const store = readStore();
       const matched = await resolveManagedWorkspace(store, {
@@ -54,7 +55,7 @@ export function createReceiptsRouter({ readStore, writeStore, sendJson, readJson
         cwd: typeof body.cwd === "string" ? body.cwd.trim() : "",
       });
       if (!matched) {
-        return sendJson(res, 403, { error: "仅接受已托管工作区范围内的 Hook 收据" });
+        return reply(res, 403, { error: "仅接受已托管工作区范围内的 Hook 收据" });
       }
       const { ws, targetCwd } = matched;
       const provider = ["claude", "codex", "agy", "hook"].includes(body.provider) ? body.provider : "hook";
@@ -111,7 +112,7 @@ export function createReceiptsRouter({ readStore, writeStore, sendJson, readJson
         writeStore(latest, { type: "thread.updated", payload: { thread: cur } });
       }).catch((err) => console.error("[hook receipt]", threadId, err.message));
 
-      return sendJson(res, 202, { ok: true, threadId, requestId: reqId, status: "queued" });
+      return reply(res, 202, { ok: true, threadId, requestId: reqId, status: "queued" });
     }
 
     // 2. 固定决定投影到工作区 AGENTS.md / CLAUDE.md 受管区块
@@ -119,7 +120,7 @@ export function createReceiptsRouter({ readStore, writeStore, sendJson, readJson
       const body = await readJsonBody(req);
       const store = readStore();
       const ws = (store.workspaces || []).find((w) => w.id === body.workspaceId) || store.workspaces?.[0];
-      if (!ws) return sendJson(res, 404, { error: "工作区不存在" });
+      if (!ws) return reply(res, 404, { error: "工作区不存在" });
       const targets = Array.isArray(body.targets) && body.targets.length ? body.targets : ["AGENTS.md"];
       const items = collectActiveDecisions(store.threads, ws.id);
       const results = [];
@@ -128,9 +129,9 @@ export function createReceiptsRouter({ readStore, writeStore, sendJson, readJson
           results.push(await projectDecisionsToFile(ws.path, String(name), items));
         }
       } catch (err) {
-        return sendJson(res, err.statusCode || 400, { error: err.message });
+        return reply(res, err.statusCode || 400, { error: err.message });
       }
-      return sendJson(res, 200, { ok: true, workspaceId: ws.id, count: items.length, files: results });
+      return reply(res, 200, { ok: true, workspaceId: ws.id, count: items.length, files: results });
     }
 
     // 3. 登记 14 天交付结局（held / reverted / reworked）
@@ -140,17 +141,17 @@ export function createReceiptsRouter({ readStore, writeStore, sendJson, readJson
       const body = await readJsonBody(req);
       const store = readStore();
       const thread = (store.threads || []).find((t) => t.id === threadId);
-      if (!thread) return sendJson(res, 404, { error: "对话不存在" });
+      if (!thread) return reply(res, 404, { error: "对话不存在" });
       const resOutcome = recordOutcome(thread, {
         deliveryId: body.deliveryId,
         status: body.status,
         note: body.note,
         addToExam: body.addToExam,
       });
-      if (!resOutcome.ok) return sendJson(res, resOutcome.statusCode || 400, { error: resOutcome.error });
+      if (!resOutcome.ok) return reply(res, resOutcome.statusCode || 400, { error: resOutcome.error });
       thread.updatedAt = new Date().toISOString();
       writeStore(store, { type: "thread.updated", payload: { thread } });
-      return sendJson(res, 200, { ok: true, ...resOutcome });
+      return reply(res, 200, { ok: true, ...resOutcome });
     }
 
     // 4. 导出结局账本统计与脱敏个人考卷
@@ -158,7 +159,7 @@ export function createReceiptsRouter({ readStore, writeStore, sendJson, readJson
       const store = readStore();
       const workspaceId = searchParams.get("workspaceId") || "";
       const exam = buildPersonalExam(store.threads, store.workspaces, { workspaceId });
-      return sendJson(res, 200, exam);
+      return reply(res, 200, exam);
     }
 
     return false;
