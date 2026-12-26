@@ -36,6 +36,8 @@ import { createClusterMetricsRouter } from './routes/cluster-metrics.mjs';
 import { createChatFilesHandler } from './routes/chat-files.mjs';
 import { createQuotasRouter } from './routes/quotas.mjs';
 import { createReceiptsRouter } from './routes/receipts.mjs';
+import { createWallpapersRouter } from './routes/wallpapers.mjs';
+import { createSystemHudRouter } from './routes/system-hud.mjs';
 import { createReleasesRouter } from './routes/releases.mjs';
 import { createUploadsRouter } from './routes/uploads.mjs';
 import {buildInsights} from './lib/insights.mjs';
@@ -1098,6 +1100,13 @@ const handleClusterMetrics = createClusterMetricsRouter({ authorized: isTerminal
 const handleReceiptsRoute = createReceiptsRouter({
   readStore, writeStore, sendJson, readJsonBody, enqueueProofCheck, hasConcurrentActiveRun,
 });
+const handleWallpapersRoute = createWallpapersRouter({
+  DATA_DIR, readStore, writeStore, sendJson, readJsonBody,
+  getWeeklyShaders, getPopularWallpapers, buildDailyBackdropSvg,
+});
+const handleSystemHudRoute = createSystemHudRouter({
+  sendJson, hermesDoctor, heartbeat, BUILD_INFO,
+});
 const handleQuotasRoute = createQuotasRouter({
   dataDir: DATA_DIR,
   quotaStateDir: QUOTA_STATE_DIR,
@@ -1471,75 +1480,7 @@ export function createServer({workdaySource, guard}={}) {
       }
       if (await knowledge.handle(req, res, pathname, searchParams)) return;
 
-      if (pathname === "/api/wallpaper/shaders" && req.method === "GET") {
-        return sendJson(res, 200, getWeeklyShaders(DATA_DIR));
-      }
-
-      if (pathname === "/api/wallpaper/list" && req.method === "GET") {
-        const items = await getPopularWallpapers(DATA_DIR);
-        const store = readStore();
-        return sendJson(res, 200, {
-          items: items.map((it, idx) => ({
-            url: it.url,
-            title: it.title || "未命名壁纸",
-            idx,
-            isLive: String(it.url || "").startsWith("live://"),
-          })),
-          currentUrl: store.wallpaper?.url || "",
-        });
-      }
-
-      if (pathname === "/api/wallpaper/select" && req.method === "POST") {
-        const body = await readJsonBody(req);
-        const url = String(body?.url || "").trim();
-        if (!url) return sendJson(res, 400, { error: "Missing wallpaper url" });
-        const title = String(body?.title || "自定义壁纸").slice(0, 120);
-        const rawIdx = Number.parseInt(String(body?.idx ?? "0"), 10);
-        const nextIdx = Number.isFinite(rawIdx) && rawIdx >= 0 ? rawIdx + 1 : 0;
-        const wallpaper = { url, title, nextIdx };
-        const store = readStore();
-        store.wallpaper = wallpaper;
-        writeStore(store);
-        return sendJson(res, 200, wallpaper);
-      }
-
-      if (pathname === "/api/wallpaper/next" && req.method === "GET") {
-        const items = await getPopularWallpapers(DATA_DIR);
-        const rawIdx = Number.parseInt(searchParams.get("idx") || "0", 10);
-        const idx = Number.isFinite(rawIdx) && rawIdx >= 0 ? rawIdx % items.length : 0;
-        const picked = items[idx];
-        const wallpaper = {
-          url: picked.url,
-          title: picked.title,
-          idx,
-          nextIdx: (idx + 1) % items.length,
-          total: items.length,
-          updatedAt: new Date().toISOString(),
-        };
-        const store = readStore();
-        store.wallpaper = wallpaper;
-        writeStore(store);
-        return sendJson(res, 200, wallpaper);
-      }
-
-      if (pathname === "/api/wallpaper/clear" && req.method === "POST") {
-        const store = readStore();
-        store.wallpaper = null;
-        writeStore(store);
-        return sendJson(res, 200, { ok: true, wallpaper: null });
-      }
-
-      if (pathname === "/api/daily-backdrop.svg" && (req.method === "GET" || req.method === "HEAD")) {
-        const now = new Date();
-        const dateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-        const svg = buildDailyBackdropSvg(dateStr);
-        res.writeHead(200, {
-          "Content-Type": "image/svg+xml; charset=utf-8",
-          "Cache-Control": "public, max-age=3600",
-        });
-        res.end(req.method === "HEAD" ? undefined : svg);
-        return;
-      }
+      if (await handleWallpapersRoute(req, res, pathname, searchParams)) return;
 
       if (pathname === "/rollback" && (req.method === "GET" || req.method === "HEAD")) {
         const html = renderEmergencyRollbackPage();
@@ -2490,67 +2431,7 @@ export function createServer({workdaySource, guard}={}) {
         return sendJson(res, 201, { thread, sourceThread: latest || source });
       }
 
-      if (pathname === "/api/system-hud" && req.method === "GET") {
-        const now = Date.now();
-        if (systemHudCache.data && now < systemHudCache.exp) {
-          return sendJson(res, 200, systemHudCache.data);
-        }
-        try {
-          const doc = await hermesDoctor();
-          const hm = doc.hostMemory || {};
-          const tk = heartbeat(doc);
-          const th = tk?.host || {};
-          const vs = doc.verifyStatus || {};
-          const ev = doc.evidenceShadow7d || {};
-          const payload = {
-            ok: true,
-            updatedAt: new Date().toISOString(),
-            webuiVersion: BUILD_INFO.version,
-            hermes: {
-              version: doc.version || "?",
-              liveRuns: Number(doc.liveRuns || 0),
-              llmAvailable: Boolean(doc.llmAvailable),
-              guardrailsActive: Number(doc.guardrails?.active || 0),
-              evidenceDecided: Number(ev.decided || 0),
-              evidenceTotal: Number(ev.total || 0),
-              evidenceAgreementPct: ev.agreementRate != null ? Math.round(ev.agreementRate * 100) : null,
-            },
-            host: {
-              memAvailMb: hm.memAvailableMb ?? null,
-              memTotalMb: hm.memTotalMb ?? null,
-              swapUsedMb: hm.swapUsedMb ?? null,
-              load1m: hm.load1m ?? null,
-            },
-            remote: tk ? {
-              ok: Boolean(tk.ok),
-              memAvailMb: th.mem_avail_mb ?? null,
-              memTotalMb: th.mem_total_mb ?? null,
-              diskPct: tk.disk_pct ?? null,
-              activeJobs: Number(th.active_claude_jobs || 0),
-            } : null,
-            feishu: {
-              wsReady: doc.feishuHeartbeat?.wsReady ?? null,
-              stale: doc.feishuHeartbeat?.stale ?? null,
-            },
-            memory: {
-              ok: Boolean(doc.memoryStack?.ok),
-              dbKb: doc.memoryStack?.dbBytes != null ? Math.round(doc.memoryStack.dbBytes / 1024) : null,
-              walKb: doc.memoryStack?.walBytes != null ? Math.round(doc.memoryStack.walBytes / 1024) : null,
-            },
-            verify: vs.present ? {
-              ok: Boolean(vs.ok),
-              passedSuites: Number(vs.passedSuites || 0),
-              totalSuites: Number(vs.totalSuites || 0),
-              durationSec: vs.durationSec ?? null,
-              driftCount: Array.isArray(vs.driftWarnings) ? vs.driftWarnings.length : 0,
-            } : null,
-          };
-          systemHudCache = { data: payload, exp: now + 10_000 };
-          return sendJson(res, 200, payload);
-        } catch (err) {
-          return sendJson(res, 200, { ok: false, webuiVersion: BUILD_INFO.version, degraded: err.message });
-        }
-      }
+      if (await handleSystemHudRoute(req, res, pathname)) return;
 
       if (pathname === "/api/hermes/runs" && req.method === "GET") {
         const limit = Math.max(1, Math.min(50, Number(searchParams.get("limit")) || 20));
