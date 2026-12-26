@@ -4,9 +4,11 @@
 // 用法：
 //   node scripts/run-exam.mjs <exam.json> --repo <gitDir> --solver "name=shellCmd" [--solver ...] [--out report.json] [--no-red-green]
 import { execFile, spawn } from "node:child_process";
+import { realpathSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { buildReceipt } from "../lib/proof.mjs";
 
@@ -135,7 +137,12 @@ function parseArgs(argv) {
   return opts;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+const isMain = process.argv[1] && (() => {
+  try { return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1]); }
+  catch { return false; }
+})();
+
+if (isMain) {
   const opts = parseArgs(process.argv.slice(2));
   if (!opts.examPath || !opts.solvers.length) {
     console.error('Usage: node scripts/run-exam.mjs <exam.json> --repo <gitDir> --solver "name=cmd" [--out report.json]');
