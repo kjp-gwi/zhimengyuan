@@ -142,6 +142,25 @@ export function initToday({api,selectThread,threadId,insertDraft,closeMenu,openI
     try{saved=localStorage.getItem(key);}catch{/* Filtering still works with browser storage disabled. */}
     const filter=field(root,"select","desk","本工作区 · 查看现场",views.some(([v])=>v===saved)?saved:views[0][0],
       views.map(([v,test])=>[v,v+" · "+scope.filter(test).length]));
+    const wsMeta=(data?.workspaces||[]).find(w=>w.id===workspace)||{id:workspace,checkCommand:"",verifyRedGreen:true};
+    const cfg=el("details");
+    cfg.append(el("summary",wsMeta.checkCommand?"代码检查命令：已配置":"代码检查命令：未配置（点此设置）"));
+    const cfgForm=el("form",null,"wd-form");
+    const cmdIn=field(cfgForm,"input","check-cmd","检查命令（留空则不自动跑检查）",wsMeta.checkCommand);
+    cmdIn.placeholder="例如：npm test";cmdIn.maxLength=300;
+    const rgWrap=el("div"),rgIn=el("input"),rgLab=el("label"," 启用旧代码红绿对照（较慢但可证实新测试）");
+    rgIn.type="checkbox";rgIn.checked=wsMeta.verifyRedGreen!==false;rgLab.prepend(rgIn);rgWrap.append(rgLab);cfgForm.append(rgWrap);
+    const saveCmd=el("button","保存检查命令","wd-primary");saveCmd.type="submit";cfgForm.append(saveCmd);
+    cfgForm.onsubmit=async e=>{
+      e.preventDefault();saveCmd.disabled=true;
+      try{
+        const res=await api("/api/workspaces/"+encodeURIComponent(workspace)+"/check-command",{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({checkCommand:cmdIn.value,verifyRedGreen:rgIn.checked})});
+        wsMeta.checkCommand=res.workspace?.checkCommand||"";wsMeta.verifyRedGreen=res.workspace?.verifyRedGreen!==false;
+        cfg.querySelector("summary").textContent=wsMeta.checkCommand?"代码检查命令：已配置":"代码检查命令：未配置（点此设置）";
+        msg.textContent=wsMeta.checkCommand?"已保存工作区检查命令":"已清空工作区检查命令";
+      }catch(err){msg.textContent=err.message||"保存失败";}finally{saveCmd.disabled=false;}
+    };
+    cfg.append(cfgForm);root.append(cfg);
     const list=el("div");
     root.append(el("p","按打开时的状态显示，查看不会重派任务。不同对话可能修改同一文件，请先核对范围。"),list);
     const renderList=()=>{
