@@ -107,20 +107,22 @@ test("POST /api/receipts/hook 拒绝未托管路径并异步为托管仓库生�
   const router = createReceiptsRouter({
     readStore: () => store,
     writeStore: () => {},
-    sendJson: (res, status, body) => { res.status = status; res.body = body; return true; },
+    sendJson: (res, status, body) => { res.status = status; res.body = body; },
     readJsonBody: async (req) => req.body,
     enqueueProofCheck: (_root, fn) => { pendingTask = fn(); return pendingTask; },
     hasConcurrentActiveRun: () => false,
   });
 
-  // 1. 拒绝未托管路径
+  // 1. 拒绝未托管路径，且路由明确返回 true 防止后续重复写响应头
   const resBad = {};
-  await router({ method: "POST", body: { cwd: os.tmpdir(), baseTree } }, resBad, "/api/receipts/hook", new URLSearchParams());
+  const handledBad = await router({ method: "POST", body: { cwd: os.tmpdir(), baseTree } }, resBad, "/api/receipts/hook", new URLSearchParams());
+  assert.equal(handledBad, true);
   assert.equal(resBad.status, 403);
 
   // 2. 合法托管路径异步入箱
   const resOk = {};
-  await router({ method: "POST", body: { cwd: dir, baseTree, title: "CLI 外部修改", provider: "codex" } }, resOk, "/api/receipts/hook", new URLSearchParams());
+  const handledOk = await router({ method: "POST", body: { cwd: dir, baseTree, title: "CLI 外部修改", provider: "codex" } }, resOk, "/api/receipts/hook", new URLSearchParams());
+  assert.equal(handledOk, true);
   assert.equal(resOk.status, 202);
   await pendingTask;
   assert.equal(store.threads.length, 1);
