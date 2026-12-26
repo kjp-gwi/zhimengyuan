@@ -79,6 +79,9 @@ export function initToday({api,selectThread,threadId,insertDraft,closeMenu,openI
       card("有 "+data.ideas.length+" 组工作可能在重复","排除重试、引用和必要确认后，再决定是否值得复用。").append(button("以后不要让我重复处理",()=>{section="ideas";render();}));
     }
     root.append(el("h3","交付与决策"));
+    if(focus.length>=5){
+      card("待拍板已达 "+focus.length+" 件（建议上限 5 件）","注意力是当前瓶颈：建议先清理已有交付与决策，再派发新的后台任务。",true,root,true);
+    }
     root.append(el("p","最近交付中，机器核验 "+outcomes.machineVerified+" 项，仅人工收件 "+outcomes.manualOnly+" 项。发布和业务完成需按原系统取证。"));
     if(!focus.length)root.append(el("p","当前未归档对话暂无待决定提示。"));
     const decisions=el("div");
@@ -157,7 +160,10 @@ export function initToday({api,selectThread,threadId,insertDraft,closeMenu,openI
           const last=run?.stages?.findLast(s=>s.status==="completed");
           if(last)c.append(literal("p","最后完成的阶段 · "+last.label));
           if(run?.attemptId)c.append(literal("p","尝试编号 · "+run.attemptId));
-          if(delivery)c.append(literal("p",["最近交付",label[delivery.status]||"待核对",delivery.summary,...(delivery.missing||[])].filter(Boolean).join(" · ")));
+          if(delivery){
+            const proofTag=delivery.checks?["代码收据",({proven:"已证实",unproven:"未证明",failed:"检查失败",tainted:"⚠ 测试或配置被改",unknown:"待核对"})[delivery.checks.verdict]||delivery.checks.verdict,delivery.checks.fileCount+" 个文件"].join(" · "):"";
+            c.append(literal("p",["最近交付",label[delivery.status]||"待核对",proofTag,delivery.summary,...(delivery.missing||[])].filter(Boolean).join(" · ")));
+          }
           if(queue.length){
             const chain=el("details");
             chain.append(el("summary","查看等待顺序 · "+queue.length+" 条"));
