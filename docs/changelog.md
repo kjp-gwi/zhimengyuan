@@ -4,6 +4,13 @@
 
 This log covers changes on `main`. See [GitHub Releases](https://github.com/kjp-gwi/zhimengyuan/releases) for tagged versions.
 
+## 3.4.8 · 2026-12-26 · 个人考卷自动阅卷器与主入口瘦身 / Automated exam runner and server slimming
+
+- **个人考卷自动阅卷器（`scripts/run-exam.mjs`）**：从考卷 JSON 的 `baseTree` 检出隔离临时工作树，派发给多个模型/CLI 考生作答，复用 `lib/proof.mjs` 客观判卷并输出横向对比成绩单，不污染原仓库。
+- **核心瘦身**：将壁纸与 `/api/system-hud` 路由从 `server.mjs` 抽离至 `routes/wallpapers.mjs` 与 `routes/system-hud.mjs`，主入口净减 ~120 行。
+
+Added `scripts/run-exam.mjs` to benchmark multiple models against exported personal exam cases in isolated worktrees using `lib/proof.mjs`, and extracted wallpaper and system-HUD routes from `server.mjs`.
+
 ## 3.4.7 · 2026-12-26 · 修复收据路由返回值 / Fix receipts router return value
 
 - 修复 `routes/receipts.mjs` 在调用 `sendJson` 后未返回 `true` 导致触发二次写响应头的问题。
