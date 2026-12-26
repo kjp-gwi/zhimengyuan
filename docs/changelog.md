@@ -4,6 +4,13 @@
 
 This log covers changes on `main`. See [GitHub Releases](https://github.com/kjp-gwi/zhimengyuan/releases) for tagged versions.
 
+## 3.4.5 · 2026-12-26 · 收据排序与检查命令界面 / Receipt priority and check command UI
+
+- **今日工作排序**：`lib/insights.mjs` 将带 `delivery.checks` 的代码收据按 `failed > tainted > unproven/unknown > proven` 排序并展示具体原因。
+- **工作区检查命令设置**：在「今日工作 → 接手现场」增加折叠配置入口，可直接保存或清空当前工作区的检查命令与红绿对照开关。
+
+Code change receipts in Today are now prioritized by verdict (`failed > tainted > unproven/unknown > proven`), and the workspace check command can be configured directly from Today's handoff view.
+
 ## 3.4.4 · 2026-12-26 · 代码改动收据 / Code change receipts
 
 - **代码改动收据（`lib/proof.mjs`）**：普通回合发指令前记录工作区 Git 树快照（不触碰暂存区与工作区），回合完成后在临时工作树中异步执行工作区配置的检查命令，按 `proven / unproven / failed / tainted / unknown` 五态生成收据并挂载到 `delivery.checks`，状态保持 `pending` 交由人工复核确认。
