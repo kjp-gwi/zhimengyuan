@@ -4,6 +4,12 @@
 
 This log covers changes on `main`. See [GitHub Releases](https://github.com/kjp-gwi/zhimengyuan/releases) for tagged versions.
 
+## 3.4.7 · 2026-12-26 · 修复收据路由返回值 / Fix receipts router return value
+
+- 修复 `routes/receipts.mjs` 在调用 `sendJson` 后未返回 `true` 导致触发二次写响应头的问题。
+
+Fixed `routes/receipts.mjs` to return `true` after `sendJson` so matched receipt/ledger requests never fall through to the 404 handler.
+
 ## 3.4.6 · 2026-12-26 · 外部钩子收据、决定投影与结局考卷 / Hook receipts, decision projection and outcome exam
 
 - **外部 CLI 钩子接入（`POST /api/receipts/hook` + `scripts/zmy-hook.sh`）**：支持在本地终端、IDE 或原生 CLI 中干活后自动推送代码改动收据到执梦园，复用工作区已配置检查命令异步验证，拒绝未托管目录。
