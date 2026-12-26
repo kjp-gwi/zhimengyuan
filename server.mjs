@@ -35,6 +35,7 @@ import {createGitTerminalRouter} from './routes/git-terminal.mjs';
 import { createClusterMetricsRouter } from './routes/cluster-metrics.mjs';
 import { createChatFilesHandler } from './routes/chat-files.mjs';
 import { createQuotasRouter } from './routes/quotas.mjs';
+import { createReceiptsRouter } from './routes/receipts.mjs';
 import { createReleasesRouter } from './routes/releases.mjs';
 import { createUploadsRouter } from './routes/uploads.mjs';
 import {buildInsights} from './lib/insights.mjs';
@@ -1094,6 +1095,9 @@ const serveStatic = createStaticHandler(PUBLIC_DIR, {
   releasedAt: BUILD_INFO.releasedAt,
 });
 const handleClusterMetrics = createClusterMetricsRouter({ authorized: isTerminalAuthorized, sendJson });
+const handleReceiptsRoute = createReceiptsRouter({
+  readStore, writeStore, sendJson, readJsonBody, enqueueProofCheck, hasConcurrentActiveRun,
+});
 const handleQuotasRoute = createQuotasRouter({
   dataDir: DATA_DIR,
   quotaStateDir: QUOTA_STATE_DIR,
@@ -1636,6 +1640,8 @@ export function createServer({workdaySource, guard}={}) {
         return await handlePool(req,res,{path:poolSocket,authorized:isTerminalAuthorized,publicBaseUrl:PUBLIC_BASE_URL,lookup,query:searchParams});
       }
       if (await handleQuotasRoute(req, res, pathname, searchParams)) return;
+
+      if (await handleReceiptsRoute(req, res, pathname, searchParams)) return;
 
       if (await handleUploadsRoute(req, res, pathname)) return;
 
