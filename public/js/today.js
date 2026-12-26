@@ -108,6 +108,30 @@ export function initToday({api,selectThread,threadId,insertDraft,closeMenu,openI
     const active=threads.filter(x=>["running","unknown","paused"].includes(x.state));
     for(const t of active)card(t.title,null,t.state==="unknown",root,true).append(el("p",label[t.state]),button("查看原任务",()=>visit(t.id)));
     if(!active.length)root.append(el("p","没有检测到执行中、暂停或结果未知的对话。"));
+    const ledger=data.ledger||{byProvider:{},dueReview:[],dueCount:0};
+    root.append(el("h3","结局账本与个人考卷"));
+    const provLines=Object.entries(ledger.byProvider||{}).map(([p,s])=>p+"：已记 "+s.total+" 件，返工率 "+s.reworkRate+"%");
+    const lCard=card("14 天结局账本",provLines.length?provLines.join(" · "):"尚无已登记结局；交付满 14 天后可在此记录仍成立、已返工或已回退。");
+    lCard.append(button("导出个人考卷 JSON",async()=>{
+      try{
+        const exam=await api("/api/exam/export");
+        const blob=new Blob([JSON.stringify(exam,null,2)],{type:"application/json"});
+        const a=document.createElement("a");a.href=URL.createObjectURL(blob);
+        a.download="zhimengyuan-exam-"+new Date().toISOString().slice(0,10)+".json";a.click();
+        setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+        msg.textContent="已导出个人考卷（共 "+exam.count+" 题）";
+      }catch(e){msg.textContent=e.message||"导出失败";}
+    }));
+    for(const item of (ledger.dueReview||[]).slice(0,5)){
+      const dc=card(item.title,"已交付 "+item.ageDays+" 天 · "+(item.provider||"unknown")+(item.summary?" · "+item.summary:""),false,root,true);
+      const mark=(status,lbl)=>button(lbl,async()=>{
+        try{
+          await api("/api/threads/"+encodeURIComponent(item.threadId)+"/outcome",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({deliveryId:item.deliveryId,status})});
+          fetchPage();
+        }catch(e){msg.textContent=e.message||"登记失败";}
+      });
+      dc.append(mark("held","仍成立"),mark("reworked","已返工"),mark("reverted","已回退"),button("打开原对话",()=>visit(item.threadId)));
+    }
   }
   function edit(j){
     root.replaceChildren(el("h3",j?"编辑跟踪":"跟踪一件工作"));root.lastChild.id="wd-edit";
@@ -151,6 +175,12 @@ export function initToday({api,selectThread,threadId,insertDraft,closeMenu,openI
     const rgWrap=el("div"),rgIn=el("input"),rgLab=el("label"," 启用旧代码红绿对照（较慢但可证实新测试）");
     rgIn.type="checkbox";rgIn.checked=wsMeta.verifyRedGreen!==false;rgLab.prepend(rgIn);rgWrap.append(rgLab);cfgForm.append(rgWrap);
     const saveCmd=el("button","保存检查命令","wd-primary");saveCmd.type="submit";cfgForm.append(saveCmd);
+    cfgForm.append(button("投影固定决定到 AGENTS.md",async()=>{
+      try{
+        const res=await api("/api/decisions/project",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({workspaceId:workspace,targets:["AGENTS.md"]})});
+        msg.textContent="已投影 "+res.count+" 条有效固定决定到 AGENTS.md";
+      }catch(e){msg.textContent=e.message||"投影失败";}
+    }));
     cfgForm.onsubmit=async e=>{
       e.preventDefault();saveCmd.disabled=true;
       try{
